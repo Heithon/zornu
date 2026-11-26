@@ -7,6 +7,7 @@ use zornu_core::{
 };
 
 const ABC_HASH: &str = "6437b3ac38465133ffb63b75273a8db548c558465d79db03fd359c6cd5bd9d85";
+const TEST_CREDENTIAL: &str = "fixtureOnly4.LocalMedia7/ExampleData";
 
 fn package(dir: &Path, id: &str) -> serde_json::Value {
     fs::create_dir_all(dir.join("files")).unwrap();
@@ -21,6 +22,22 @@ fn package(dir: &Path, id: &str) -> serde_json::Value {
     });
     fs::write(dir.join("asset.json"), manifest.to_string()).unwrap();
     manifest
+}
+
+fn glb_with_extras(extras: &serde_json::Value) -> Vec<u8> {
+    let mut json = serde_json::to_vec(&serde_json::json!({
+        "asset": { "version": "2.0" },
+        "extras": extras,
+    }))
+    .unwrap();
+    json.resize(json.len().next_multiple_of(4), b' ');
+    let chunk_len = u32::try_from(json.len()).unwrap();
+    let mut glb = b"glTF\x02\0\0\0".to_vec();
+    glb.extend_from_slice(&(20 + chunk_len).to_le_bytes());
+    glb.extend_from_slice(&chunk_len.to_le_bytes());
+    glb.extend_from_slice(b"JSON");
+    glb.extend_from_slice(&json);
+    glb
 }
 
 #[test]
@@ -78,12 +95,14 @@ fn store_rejects_bad_paths_hashes_and_embedded_credentials_before_publication() 
     fs::write(source.join("files/clip.bin"), b"abc").unwrap();
 
     // Standing in for a hard-coded credential split between two stream reads.
-    let fake = "mY8_r4Cb7jW+V1qDuX9pL3aZ";
-    let text = format!("{}\nservice_token = \"{fake}\"", " ".repeat(65 * 1024 - 22));
+    let text = format!(
+        "{}\nservice_token = {TEST_CREDENTIAL}",
+        " ".repeat(65 * 1024 - 22)
+    );
     fs::write(source.join("AGENT_GUIDE.md"), text).unwrap();
     let err = store.register(&source).unwrap_err();
     assert!(matches!(err, StoreError::Secret));
-    assert!(!format!("{err:?}").contains(fake));
+    assert!(!format!("{err:?}").contains(TEST_CREDENTIAL));
     assert!(!home.join("store/clip").exists());
     assert!(!home.join("store/.staging").exists());
     assert!(
@@ -91,6 +110,18 @@ fn store_rejects_bad_paths_hashes_and_embedded_credentials_before_publication() 
             .unwrap()
             .is_empty()
     );
+}
+
+#[test]
+fn store_rejects_credentials_in_media_metadata() {
+    let tmp = tempdir().unwrap();
+    let source = tmp.path().join("input");
+    package(&source, "rig");
+    let preview = glb_with_extras(&serde_json::json!({ "service_token": TEST_CREDENTIAL }));
+    fs::write(source.join("previews/rig.glb"), preview).unwrap();
+
+    let mut store = AssetStore::open_in(&tmp.path().join("library")).unwrap();
+    assert!(matches!(store.register(&source), Err(StoreError::Secret)));
 }
 
 #[test]
@@ -269,9 +300,11 @@ fn allows_benign_3d_keys_and_rejects_unlisted_outside_files() {
     let home = tmp.path().join("library");
     let source = tmp.path().join("glb_pkg");
     let mut manifest = package(&source, "biped-rig");
-    let glb_mock = b"glTF\x02\x00\x00\x00{\"key\":\"Character_Biped_Walk_01\",\"shape_key\":\"Mouth_Smile_Wide_Left\"}";
-    let glb_hash = blake3::hash(glb_mock).to_hex().to_string();
-    fs::write(source.join("files/clip.bin"), glb_mock).unwrap();
+    let glb = glb_with_extras(&serde_json::json!({
+        "key": "Character_Biped_Walk_01", "shape_key": "Mouth_Smile_Wide_Left"
+    }));
+    let glb_hash = blake3::hash(&glb).to_hex().to_string();
+    fs::write(source.join("files/clip.bin"), glb).unwrap();
     fs::write(
         source.join("AGENT_GUIDE.md"),
         "shape_key = \"Mouth_Smile_Wide_Left\"\nanimation_key = \"renders/cp04/playblast_v4.mp4\"\nconst apiKey = import.meta.env.VITE_PUBLIC_TOKEN_NAME;\n",
