@@ -27,5 +27,10 @@ zornu-core.workspace = true
 zornu-types.workspace = true
 zornu-worker.workspace = true
 
+[dev-dependencies]
+blake3.workspace = true
+keyring.workspace = true
+tokio = { workspace = true, features = ["test-util"] }
+
 [lints]
 workspace = true

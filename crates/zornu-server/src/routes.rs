@@ -1,0 +1,411 @@
+use std::path::Path as FsPath;
+
+use axum::{
+    Json, Router,
+    body::Bytes,
+    extract::{DefaultBodyLimit, Multipart, Path, Query, State},
+    http::{HeaderMap, StatusCode},
+    middleware,
+    response::{IntoResponse, Response},
+    routing::{delete, get, post},
+};
+use serde_json::Value;
+use zornu_types::{
+    AssetUid, CheckpointId, CheckpointRequest, FeedbackAnchor, FeedbackQuery, InspectRequest,
+    ProjectIndexRequest, RegisterRequest, SafeRelPath, SearchRequest, StageAssetRequest,
+    TagsRequest, ToolCall,
+};
+
+use crate::{
+    AppState,
+    error::{HttpError, HttpResult},
+    events::require_ui,
+    mcp, media,
+};
+
+pub(crate) fn router() -> Router<AppState> {
+    let controls = Router::new()
+        .route("/api/projects/{id}/entries/{entry_id}/launch", post(launch))
+        .route("/api/projects/{id}/entries/{entry_id}/stop", post(stop))
+        .route("/api/update/apply", post(apply_update))
+        .route_layer(middleware::from_fn(require_ui));
+    Router::new()
+        .route("/api/assets", get(list_assets).post(register))
+        .route("/api/assets/search", post(search))
+        .route("/api/assets/import", post(import_archive))
+        .route("/api/assets/{uid}", get(inspect))
+        .route("/api/assets/{uid}/guide", get(guide))
+        .route("/api/assets/{uid}/archive", get(export_archive))
+        .route("/api/tags", get(tags))
+        .route("/api/projects", get(projects).post(index))
+        .route("/api/projects/{id}", get(project))
+        .route("/api/projects/{id}/assets", post(stage))
+        .route("/api/projects/{id}/assets/{uid}", delete(unstage))
+        .route("/api/projects/{id}/checkpoints", post(push))
+        .route("/api/projects/{id}/checkpoints/{cp}/read", post(mark_read))
+        .route(
+            "/api/projects/{id}/feedback",
+            get(notes).post(resolve_notes),
+        )
+        .route(
+            "/api/projects/{id}/checkpoints/{cp}/feedback",
+            post(feedback)
+                // Two PNGs with a longest edge of 1920px (raw RGBA can exceed 14 MiB each).
+                .layer(DefaultBodyLimit::max(40 * 1024 * 1024)),
+        )
+        .route("/api/projects/{id}/files/{*rel}", get(file))
+        .route("/api/update", get(update))
+        .merge(controls)
+}
+
+async fn execute(state: &AppState, request: ToolCall) -> HttpResult<Json<Value>> {
+    Ok(Json(mcp::execute(state, request).await?))
+}
+
+async fn list_assets(
+    State(state): State<AppState>,
+    Query(q): Query<SearchRequest>,
+) -> HttpResult<Json<Value>> {
+    execute(&state, ToolCall::Search(q)).await
+}
+
+async fn search(
+    State(state): State<AppState>,
+    Json(q): Json<SearchRequest>,
+) -> HttpResult<Json<Value>> {
+    execute(&state, ToolCall::Search(q)).await
+}
+
+async fn register(
+    State(state): State<AppState>,
+    Json(q): Json<RegisterRequest>,
+) -> HttpResult<Json<Value>> {
+    execute(&state, ToolCall::Register(q)).await
+}
+
+async fn export_archive(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+) -> HttpResult<Response> {
+    use axum::http::header;
+    let download = format!("attachment; filename=\"{}.zornu.zip\"", uid.as_str());
+    let (file, length, dir) = state
+        .with_store(move |store| {
+            let dir = tempfile::tempdir()?;
+            let path = dir.path().join("bundle.zornu.zip");
+            store.export_archive(&uid, &path)?;
+            let file = std::fs::File::open(path)?;
+            let length = file.metadata()?.len();
+            Ok((file, length, dir))
+        })
+        .await?;
+    Ok(Response::builder()
+        .header(header::CONTENT_TYPE, "application/zip")
+        .header(header::CONTENT_DISPOSITION, download)
+        .header(header::CONTENT_LENGTH, length)
+        .body(media::file_body(
+            tokio::fs::File::from_std(file),
+            length,
+            dir,
+        ))
+        .expect("validated asset identifier"))
+}
+
+async fn import_archive(
+    State(state): State<AppState>,
+    Json(q): Json<zornu_types::ArchiveImportRequest>,
+) -> HttpResult<impl IntoResponse> {
+    let available = tokio::task::spawn_blocking(zornu_worker::runtime::probe)
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(
+        state
+            .with_store(move |s| s.import_archive(FsPath::new(&q.archive_path), &available))
+            .await?,
+    ))
+}
+
+async fn inspect(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+) -> HttpResult<Json<Value>> {
+    execute(
+        &state,
+        ToolCall::Inspect(InspectRequest { uid, level: None }),
+    )
+    .await
+}
+
+async fn guide(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+) -> HttpResult<Json<Value>> {
+    execute(
+        &state,
+        ToolCall::Inspect(InspectRequest {
+            uid,
+            level: Some(zornu_types::InspectLevel::L2),
+        }),
+    )
+    .await
+}
+
+async fn tags(
+    State(state): State<AppState>,
+    Query(q): Query<TagsRequest>,
+) -> HttpResult<Json<Value>> {
+    execute(&state, ToolCall::TagsList(q)).await
+}
+
+async fn index(
+    State(state): State<AppState>,
+    Json(q): Json<ProjectIndexRequest>,
+) -> HttpResult<Json<Value>> {
+    execute(&state, ToolCall::ProjectIndex(q)).await
+}
+
+async fn projects(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
+    Ok(Json(state.with_store(|s| s.list_projects()).await?))
+}
+
+async fn project(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> HttpResult<impl IntoResponse> {
+    Ok(Json(state.with_store(move |s| s.project_by_id(&id)).await?))
+}
+
+async fn stage(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(q): Json<StageAssetRequest>,
+) -> HttpResult<StatusCode> {
+    state
+        .with_store(move |store| {
+            let project = store.project_by_id(&id)?;
+            store.stage_asset(
+                FsPath::new(&project.workspace_dir),
+                &q.uid,
+                q.note.as_deref(),
+            )
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn unstage(
+    State(state): State<AppState>,
+    Path((id, uid)): Path<(String, AssetUid)>,
+) -> HttpResult<StatusCode> {
+    state
+        .with_store(move |store| {
+            let project = store.project_by_id(&id)?;
+            store.unstage_asset(FsPath::new(&project.workspace_dir), &uid)
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn push(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(q): Json<CheckpointRequest>,
+) -> HttpResult<impl IntoResponse> {
+    let checkpoint = state
+        .with_store(move |store| {
+            let project = store.project_by_id(&id)?;
+            store.push_checkpoint(
+                FsPath::new(&project.workspace_dir),
+                &q.title,
+                &q.summary,
+                q.items,
+                q.entries,
+            )
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(checkpoint)))
+}
+
+async fn mark_read(
+    State(state): State<AppState>,
+    Path((id, cp)): Path<(String, CheckpointId)>,
+) -> HttpResult<StatusCode> {
+    state
+        .with_store(move |s| s.mark_project_read(&id, &cp))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn notes(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Query(q): Query<FeedbackQuery>,
+) -> HttpResult<impl IntoResponse> {
+    if q.mark_resolved {
+        return Err(HttpError::bad("请使用 POST 解决批注"));
+    }
+    Ok(Json(
+        state
+            .with_store(move |s| s.pull_feedback(&id, q.checkpoint_id.as_ref(), false))
+            .await?,
+    ))
+}
+
+async fn resolve_notes(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(q): Json<FeedbackQuery>,
+) -> HttpResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .with_store(move |s| s.pull_feedback(&id, q.checkpoint_id.as_ref(), q.mark_resolved))
+            .await?,
+    ))
+}
+
+#[derive(Default)]
+struct Upload {
+    item: Option<String>,
+    anchor: Option<FeedbackAnchor>,
+    note: Option<String>,
+    raw: Option<Bytes>,
+    marked: Option<Bytes>,
+}
+
+impl Upload {
+    async fn parse(mut form: Multipart) -> HttpResult<Self> {
+        let mut fields = Upload::default();
+        while let Some(field) = form
+            .next_field()
+            .await
+            .map_err(|e| HttpError(e.status(), e.body_text()))?
+        {
+            let field_name = field.name().unwrap_or("").to_owned();
+            let data = field
+                .bytes()
+                .await
+                .map_err(|e| HttpError(e.status(), e.body_text()))?;
+            let text =
+                || std::str::from_utf8(&data).map_err(|_| HttpError::bad("文本字段须使用 UTF-8"));
+            match field_name.as_str() {
+                "item_id" if fields.item.is_none() => fields.item = Some(text()?.to_owned()),
+                "anchor_json" if fields.anchor.is_none() => {
+                    fields.anchor = Some(
+                        serde_json::from_slice(&data)
+                            .map_err(|_| HttpError::bad("批注锚点格式无效"))?,
+                    )
+                }
+                "note" if fields.note.is_none() => fields.note = Some(text()?.to_owned()),
+                "raw.png" if fields.raw.is_none() => fields.raw = Some(data),
+                "marked.png" if fields.marked.is_none() => fields.marked = Some(data),
+                _ => return Err(HttpError::bad("未知或重复的批注字段")),
+            }
+        }
+        Ok(fields)
+    }
+}
+
+async fn feedback(
+    State(state): State<AppState>,
+    Path((id, cp)): Path<(String, CheckpointId)>,
+    form: Multipart,
+) -> HttpResult<impl IntoResponse> {
+    let upload = Upload::parse(form).await?;
+    let item = upload.item.ok_or_else(|| HttpError::bad("缺少 item_id"))?;
+    let anchor = upload
+        .anchor
+        .ok_or_else(|| HttpError::bad("缺少 anchor_json"))?;
+    let note = upload.note.ok_or_else(|| HttpError::bad("缺少 note"))?;
+    let images = match (upload.raw, upload.marked) {
+        (Some(raw), Some(marked)) => Some((raw, marked)),
+        (None, None) => None,
+        _ => return Err(HttpError::bad("原帧和标注图须成对上传")),
+    };
+    let result = state
+        .with_store(move |s| {
+            s.add_feedback(
+                &id,
+                &cp,
+                &item,
+                &anchor,
+                &note,
+                images
+                    .as_ref()
+                    .map(|(raw, marked)| (raw.as_ref(), marked.as_ref())),
+            )
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(result)))
+}
+
+async fn file(
+    State(state): State<AppState>,
+    Path((id, rel)): Path<(String, SafeRelPath)>,
+    headers: HeaderMap,
+) -> HttpResult<Response> {
+    let root = state
+        .with_store(move |s| Ok(s.project_by_id(&id)?.workspace_dir))
+        .await?;
+    Ok(media::response(root, rel, &headers).await)
+}
+
+async fn launch(
+    State(state): State<AppState>,
+    Path((id, entry_id)): Path<(String, String)>,
+) -> HttpResult<impl IntoResponse> {
+    let project = state.with_store(move |s| s.project_by_id(&id)).await?;
+    let entry = project
+        .manifest
+        .entries
+        .into_iter()
+        .find(|entry| match entry {
+            zornu_types::ProjectEntry::File { id, .. }
+            | zornu_types::ProjectEntry::Command { id, .. } => id == &entry_id,
+        })
+        .ok_or_else(|| HttpError(StatusCode::NOT_FOUND, "项目没有此入口".into()))?;
+    let receipt = tokio::task::spawn_blocking(move || {
+        state.inner.launcher.launch(
+            &project.manifest.project_id,
+            FsPath::new(&project.workspace_dir),
+            &entry,
+        )
+    })
+    .await
+    .map_err(anyhow::Error::from)?
+    .map_err(anyhow::Error::from)?;
+    Ok(Json(receipt))
+}
+
+async fn stop(
+    State(state): State<AppState>,
+    Path((id, entry_id)): Path<(String, String)>,
+) -> HttpResult<impl IntoResponse> {
+    let receipt = tokio::task::spawn_blocking(move || state.inner.launcher.stop(&id, &entry_id))
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(receipt))
+}
+
+async fn update(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .inner
+            .updater
+            .check(false)
+            .await
+            .map_err(anyhow::Error::from)?,
+    ))
+}
+
+async fn apply_update(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .inner
+            .updater
+            .apply()
+            .await
+            .map_err(anyhow::Error::from)?,
+    ))
+}

@@ -3479,10 +3479,12 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "axum",
+ "blake3",
  "cap-std",
  "dunce",
  "futures-util",
  "getrandom 0.4.3",
+ "keyring",
  "mime_guess",
  "reqwest",
  "rust-embed",
