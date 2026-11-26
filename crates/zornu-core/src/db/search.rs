@@ -1,35 +1,9 @@
 use rusqlite::{Connection, params_from_iter, types::Value};
 use serde::Serialize;
-use zornu_types::{AssetForm, AssetRole, AssetSummary, Category, ControlledTag, Modality};
+use zornu_types::AssetSummary;
+pub use zornu_types::{AssetFilter, MatchMode, Selection};
 
 use super::{RESOLVE_TAGS, Result, short_fts_text};
-
-#[derive(Debug)]
-pub enum Selection<T> {
-    Is(T),
-    Any(Vec<T>),
-    All(Vec<T>),
-    Exclude(Vec<T>),
-}
-
-#[derive(Debug)]
-pub enum AssetFilter {
-    Role(Selection<AssetRole>),
-    Form(Selection<AssetForm>),
-    Modality(Selection<Modality>),
-    Category(Selection<Category>),
-    /// 每条条件使用完整分面标签。不同分面可各自选择匹配方式。
-    Tags(Selection<ControlledTag>),
-    /// 任一项目中存在该版本的 pending 或 copied 记录即为 true。
-    ProjectUse(Selection<bool>),
-}
-
-#[derive(Debug, Default)]
-pub enum MatchMode {
-    #[default]
-    All,
-    Any,
-}
 
 #[derive(Debug)]
 pub struct AssetQuery {

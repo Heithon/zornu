@@ -2,6 +2,8 @@
 
 export type AssetFile = { path: SafeRelPath, blake3: string, };
 
+export type AssetFilter = { "role": Selection<AssetRole> } | { "form": Selection<AssetForm> } | { "modality": Selection<Modality> } | { "category": Selection<Category> } | { "tags": Selection<ControlledTag> } | { "project_use": Selection<boolean> };
+
 export type AssetForm = "solid" | "kit" | "blueprint" | "preset" | "connector";
 
 export type AssetManifest = {
@@ -84,11 +86,19 @@ export type Auth = { provider: string, env_map: { [key in string]?: string }, };
 
 export type Category = "角色与物体" | "环境与材质" | "动作与表演" | "镜头与视觉" | "声音与文字" | "制作与工具";
 
+export type CheckoutRequest = { project_dir: string, asset_uid: AssetUid, dest_rel_path: SafeRelPath, note?: string | null, force?: boolean | null, };
+
 export type Checkpoint = { id: CheckpointId, code?: string | null, title: string, summary: string, created_at: string, starred: boolean, items: Array<DeliverableItem>, };
 
 export type CheckpointId = string;
 
+export type ConnectorRequest = { "action": "call", project_dir: string, asset_uid: AssetUid, params: { [key in string]?: JsonValue }, output: SafeRelPath, } | { "action": "cred_define", definition: CredentialDefinition, } | { "action": "cred_prompt", provider: string, };
+
 export type ControlledTag = `${TagFacet}:${string}`;
+
+export type CredentialDefinition = { provider: string, display_name: string, fields: Array<string>, handshake?: CredentialHandshake | null, };
+
+export type CredentialHandshake = { url: string, field: string, header: string, };
 
 export type DeliverableItem = { "kind": "video", id: string, title: string, path: SafeRelPath, fps?: number | null, duration_sec?: number | null, } | { "kind": "image", id: string, title: string, path: SafeRelPath, width?: number | null, height?: number | null, } | { "kind": "audio", id: string, title: string, path: SafeRelPath, duration_sec?: number | null, } | { "kind": "3d", id: string, title: string, path: SafeRelPath, } | { "kind": "link", id: string, title: string, url: string, entry_id?: string | null, };
 
@@ -108,7 +118,13 @@ export type HostSlot = string | Array<string>;
 
 export type ImportReport = { bundle: PackageBundle, missing_assets: Array<AssetUid>, missing_runtimes: Array<string>, missing_providers: Array<string>, };
 
+export type InspectLevel = "L1" | "L2";
+
+export type InspectRequest = { uid: AssetUid, level?: InspectLevel | null, };
+
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]?: JsonValue } | null;
+
+export type MatchMode = "all" | "any";
 
 export type Modality = "3d" | "2d" | "audio" | "video" | "code" | "doc";
 
@@ -125,6 +141,8 @@ export type ProjectAsset = { "state": "pending", uid: AssetUid, note?: string | 
 export type ProjectCopyStatus = { uid: AssetUid, copied_to: SafeRelPath, source_hash: string, working_hash?: string | null, drift_status: DriftStatus, };
 
 export type ProjectEntry = { "kind": "file", id: string, label: string, target: SafeRelPath, } | { "kind": "command", id: string, label: string, command: string, url?: string | null, };
+
+export type ProjectIndexRequest = { project_dir: string, name?: string | null, project_type?: ProjectType | null, };
 
 export type ProjectManifest = {
 /**
@@ -160,16 +178,30 @@ entries: Array<ProjectEntry>,
  */
 checkpoints: Array<Checkpoint>, };
 
+export type ProjectPushRequest = { project_dir: string, title: string, summary: string, items: Array<DeliverableItem>, entries?: Array<ProjectEntry> | null, };
+
 export type ProjectType = "video" | "game" | "hybrid";
+
+export type PullFeedbackRequest = { project_dir: string, checkpoint_id?: CheckpointId | null, mark_resolved?: boolean | null, };
+
+export type RegisterRequest = { folder_path: string, };
 
 export type Requirements = { runtimes: Array<string>, env_os: Array<string>, };
 
 export type SafeRelPath = string;
+
+export type SearchRequest = { query?: string | null, role?: AssetRole | null, form?: AssetForm | null, modality?: Modality | null, category?: Category | null, tags?: Array<ControlledTag> | null, filters?: Array<AssetFilter> | null, match_mode?: MatchMode | null, limit?: number | null, offset?: number | null, };
+
+export type Selection<T> = { "is": T } | { "any": Array<T> } | { "all": Array<T> } | { "exclude": Array<T> };
 
 export type Shape2d = { "tool": "pin", x: NormalizedCoord, y: NormalizedCoord, } | { "tool": "rect", x: NormalizedCoord, y: NormalizedCoord, w: NormalizedCoord, h: NormalizedCoord, } | { "tool": "arrow", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, } | { "tool": "pen", points: Array<[NormalizedCoord, NormalizedCoord]>, } | { "tool": "eyedropper", x: NormalizedCoord, y: NormalizedCoord, hex: HexColor, luminance_pct: number, } | { "tool": "ruler", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, pixel_len: number, frame_ratio_pct: number, };
 
 export type SpatialProfile = { unit_scale: number, up_axis: string, forward_axis: string, ground_offset: number, host_slots?: { [key in string]?: HostSlot } | null, };
 
 export type TagFacet = "题材" | "风格" | "氛围" | "特性";
+
+export type TagsRequest = { facet?: TagFacet | null, };
+
+export type ToolCall = { "name": "zornu_asset_search", "arguments": SearchRequest } | { "name": "zornu_asset_inspect", "arguments": InspectRequest } | { "name": "zornu_tags_list", "arguments": TagsRequest } | { "name": "zornu_asset_register", "arguments": RegisterRequest } | { "name": "zornu_asset_checkout", "arguments": CheckoutRequest } | { "name": "zornu_project_index", "arguments": ProjectIndexRequest } | { "name": "zornu_project_push", "arguments": ProjectPushRequest } | { "name": "zornu_project_pull_feedback", "arguments": PullFeedbackRequest } | { "name": "zornu_connector_call", "arguments": ConnectorRequest };
 
 export type VideoFrameRef = { frame: number, time_sec: number, };

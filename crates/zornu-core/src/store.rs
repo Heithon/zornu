@@ -1,5 +1,6 @@
 //! 自包含资产包的验证、不可变存储和跨库分享。
 mod archive;
+mod inspect;
 mod package;
 pub(crate) mod scan;
 
