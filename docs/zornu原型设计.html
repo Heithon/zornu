@@ -2006,6 +2006,128 @@ kbd {
   to { opacity: 1; transform: none; }
 }
 
+/* 多项目搜索与勾选浮层（资产库右栏底部向上弹出） */
+.proj-picker-pop {
+  position: fixed;
+  width: 320px;
+  background: var(--card-bg);
+  border-radius: 10px;
+  box-shadow: var(--shadow-dialog);
+  display: none;
+  flex-direction: column;
+  z-index: 95;
+  overflow: hidden;
+}
+.proj-picker-pop.on { display: flex; animation: dlgIn 0.16s var(--ease-spring); }
+.pp-search {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 9px 11px;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+.pp-search input { flex: 1; font-size: 12px; min-width: 0; }
+.pp-list {
+  max-height: 220px;
+  overflow-y: auto;
+  padding: 5px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+.pp-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 8px;
+  border-radius: 7px;
+  text-align: left;
+  width: 100%;
+  transition: background 0.14s, box-shadow 0.14s;
+}
+.pp-row:hover { background: var(--well); }
+.pp-row.checked {
+  background: var(--card-sel-bg);
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+}
+.pp-check {
+  width: 15px;
+  height: 15px;
+  border-radius: 4px;
+  box-shadow: inset 0 0 0 1.5px var(--ink-4);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  color: #fff;
+}
+.pp-check.pending { background: var(--brand); box-shadow: none; }
+.pp-check.copied { background: var(--ok); box-shadow: none; }
+.pp-foot {
+  padding: 6px;
+  box-shadow: inset 0 1px 0 var(--hairline);
+  background: var(--panel-bg);
+}
+
+/* 项目内搜索添加资产悬浮面板 */
+.pap-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-bottom: 10px;
+}
+.pap-roles {
+  display: flex;
+  gap: 5px;
+  flex-wrap: wrap;
+}
+.pap-role-chip {
+  height: 24px;
+  padding: 0 9px;
+  border-radius: 5px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: var(--well);
+}
+.pap-role-chip:hover { color: var(--ink); }
+.pap-role-chip.on {
+  background: var(--card-sel-bg);
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+  color: var(--ink);
+  font-weight: 580;
+}
+.pap-list {
+  max-height: 360px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding-right: 2px;
+}
+.pap-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: 8px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.pap-row.staged {
+  background: var(--card-sel-bg);
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+}
+.pap-thumb {
+  width: 54px;
+  height: 34px;
+  border-radius: 5px;
+  background: var(--vp-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  overflow: hidden;
+  flex-shrink: 0;
+}
+.pap-thumb canvas { width: 100%; height: 100%; display: block; }
+
 @media (max-width: 1180px) {
   .workbench { grid-template-columns: 64px minmax(0, 1fr) 332px; }
   .sidebar .hide-narrow, .ws-meta, .sec-label, .nav-count, .agent-status-card span, .brand-svg-full { display: none; }
@@ -2233,6 +2355,27 @@ kbd {
 <div class="modal" id="feedbackModal">
   <div class="modal-scrim" onclick="closeFeedbackModal()"></div>
   <div class="dialog" style="width:580px;" id="feedbackDialog"></div>
+</div>
+
+<!-- ==================== 项目内搜索添加资产悬浮面板 ==================== -->
+<div class="modal" id="projAssetPickerModal">
+  <div class="modal-scrim" onclick="closeProjAssetPicker()"></div>
+  <div class="dialog" style="width:620px;" id="projAssetPickerDialog"></div>
+</div>
+
+<!-- 资产库右栏底部：多项目搜索与勾选浮层 -->
+<div class="proj-picker-pop" id="projPickerPopover" onclick="event.stopPropagation()">
+  <div class="pp-search">
+    <span data-lu="search" class="lu-sm" style="color:var(--ink-3)"></span>
+    <input id="projPickerInput" placeholder="搜索项目名称或路径…" oninput="renderProjPickerBody()" />
+  </div>
+  <div class="pp-list" id="projPickerList"></div>
+  <div class="pp-foot">
+    <button class="btn btn-soft btn-sm" style="width:100%;justify-content:flex-start;" onclick="indexNewProjectFromPicker()">
+      <span data-lu="plus" class="lu-sm"></span>
+      <span>索引本地新项目目录…</span>
+    </button>
+  </div>
 </div>
 
 <!-- ==================== ⌘K Spotlight ==================== -->
@@ -2698,6 +2841,32 @@ const PROJECTS = [
         annotations: []
       }
     ]
+  },
+  {
+    id: 'proj-intro',
+    name: '机械小队片头动画',
+    type: 'video',
+    icon: 'clapperboard',
+    dir: 'D:/Projects/mech-squad-intro',
+    unreadCpId: null,
+    entries: [
+      { id: 'i-cursor', label: '编辑器打开', icon: 'code-2', kind: 'ide', cmd: 'cursor D:/Projects/mech-squad-intro' },
+      { id: 'i-dir', label: '打开文件夹', icon: 'folder-open', kind: 'dir', cmd: 'explorer D:\\Projects\\mech-squad-intro' }
+    ],
+    usedAssets: [
+      { assetId: 'mat-biped-robot', ver: '1.2', path: 'assets/robot/', status: 'clean', note: '片头双足机器人列队镜头' }
+    ],
+    checkpoints: [
+      {
+        id: 'ip-01', code: '#01', time: '昨天', starred: false,
+        title: '建立工程目录与基础角色站位',
+        desc: '初始化 zornu.json 并确认片头分镜构图比例。',
+        items: [
+          { id: 'i1-kf1', kind: 'image', title: '片头剪影构图草稿', path: 'renders/cp01/title_frame.png', res: '1920×1080', t: 0.24, shotTag: 'INTRO 01' }
+        ],
+        annotations: []
+      }
+    ]
   }
 ];
 
@@ -2800,6 +2969,7 @@ function switchView(v) {
 
 function syncLayoutShell() {
   closeFilterPopover();
+  closeProjPickerPopover();
   document.querySelectorAll('[data-nav]').forEach(b => b.classList.toggle('active', b.dataset.nav === state.view));
   document.querySelectorAll('.view-pane').forEach(p => p.classList.toggle('on', p.id === 'pane-' + state.view));
   document.getElementById('roleNavSection').style.display = state.view === 'assets' ? 'flex' : 'none';
@@ -2843,6 +3013,10 @@ function updateHeaderBar() {
     const rightProj = document.getElementById('headerRightProject');
     const annCnt = cp.annotations.length;
     rightProj.innerHTML = `
+      <button class="btn btn-soft btn-sm" onclick="openProjAssetPicker()" title="搜索资产库并将所需资产加入当前项目的待复制清单">
+        ${lu('plus', 'lu-sm')}
+        <span>添加资产</span>
+      </button>
       <button class="btn btn-soft btn-sm" onclick="simulateAgentPush()" title="原型演示：模拟 Agent 完成阶段工作后更新 zornu.json">
         <span class="dot agent pulse"></span>
         <span>演示：接收新阶段</span>
@@ -3606,13 +3780,7 @@ function renderInspector(animate = false) {
           : `<button class="pill warn" onclick="openKeys()">未配置 · 点击填写</button>`}</dd>
       </div>` : ''}
       <div class="spec-row">
-        <dt>目标项目</dt>
-        <dd style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
-          ${PROJECTS.map(p => `<button class="micro-tag" style="cursor:pointer;${p.id === state.activeProjId ? 'background:var(--card-sel-bg);border-color:var(--brand-border);color:var(--ink);font-weight:560;' : ''}" onclick="state.activeProjId='${p.id}';renderInspector()" title="切换『加入项目』的目标工程">${p.name}</button>`).join('')}
-        </dd>
-      </div>
-      <div class="spec-row">
-        <dt>关联状态</dt>
+        <dt>关联项目</dt>
         <dd style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
           ${usedProjs.length
             ? usedProjs.map(p => {
@@ -3620,7 +3788,7 @@ function renderInspector(animate = false) {
                 const badge = rec?.status === 'pending' ? ' · 待复制' : ' · 已复制';
                 return `<button class="micro-tag" style="cursor:pointer" onclick="state.projRightTab='assets';openProject('${p.id}')">${p.name}${badge}</button>`;
               }).join('')
-            : '<span style="color:var(--ink-3)">暂未关联项目</span>'}
+            : '<span style="color:var(--ink-3)">暂未加入项目</span>'}
         </dd>
       </div>
     </dl>`;
@@ -3635,21 +3803,12 @@ function renderInspector(animate = false) {
     scroll.classList.add('insp-anim');
   }
 
-  const targetProj = currentProject();
-  const inTarget = targetProj.usedAssets.find(u => u.assetId === a.id);
-  const shortProjName = targetProj.name.length > 7 ? targetProj.name.slice(0, 7) + '…' : targetProj.name;
-  let primaryBtnHtml = '';
-  if (!inTarget) {
-    primaryBtnHtml = `<button class="btn btn-primary" onclick="stageAssetToProject('${a.id}')" title="写入 ${targetProj.dir}/zornu.json 待复制清单，供 Agent 确认需求后物理复制">${lu('plus', 'lu-sm')}<span>加入「${shortProjName}」</span></button>`;
-  } else if (inTarget.status === 'pending') {
-    primaryBtnHtml = `<button class="btn btn-soft" style="flex:1" onclick="unstageAssetFromProject('${targetProj.id}', '${a.id}')" title="点击从 ${targetProj.name} 待复制清单中移出">${lu('check', 'lu-sm')}<span>已选入待复制 · 移出</span></button>`;
-  } else {
-    primaryBtnHtml = `<button class="btn btn-soft" style="flex:1" onclick="state.projRightTab='assets';openProject('${targetProj.id}')">${lu('folder-open', 'lu-sm')}<span>已复制到该项目 · 查看</span></button>`;
-  }
-
   foot.innerHTML = `
-    ${primaryBtnHtml}
-    <button class="btn btn-soft" onclick="copyAssetRef('${a.id}')" title="复制 @id@ver 引用文本">${lu('copy', 'lu-sm')}</button>
+    <button class="btn btn-primary" id="btnOpenProjPicker" onclick="toggleProjPickerPopover(event)" title="搜索并勾选要加入的一个或多个项目">
+      ${lu('plus', 'lu-sm')}
+      <span>加入项目${usedProjs.length ? ` (${usedProjs.length})` : ''}</span>
+    </button>
+    <button class="btn btn-soft" onclick="copyAssetRef('${a.id}')" title="复制 @id@ver 引用文本">${lu('copy', 'lu-sm')}<span>复制引用</span></button>
     ${keyItem && !keyItem.ok
       ? `<button class="btn btn-soft" onclick="openKeys()">${lu('key-round', 'lu-sm')}<span>密钥</span></button>`
       : `<button class="btn btn-soft" onclick="toast('已导出 ${a.id}@${a.ver}.zornu.zip')" title="导出 .zornu.zip">${lu('archive', 'lu-sm')}</button>`}
@@ -3661,11 +3820,70 @@ function renderInspector(animate = false) {
   });
 }
 
-function stageAssetToProject(assetId) {
+function toggleProjPickerPopover(e) {
+  if (e) e.stopPropagation();
+  const pop = document.getElementById('projPickerPopover');
+  if (pop.classList.contains('on')) {
+    closeProjPickerPopover();
+    return;
+  }
+  closeFilterPopover();
+  const btn = document.getElementById('btnOpenProjPicker');
+  const rect = btn ? btn.getBoundingClientRect() : { right: innerWidth - 20, top: innerHeight - 60 };
+  pop.classList.add('on');
+  const inp = document.getElementById('projPickerInput');
+  inp.value = '';
+  renderProjPickerBody();
+  requestAnimationFrame(() => {
+    const h = pop.offsetHeight || 260;
+    pop.style.right = Math.max(12, innerWidth - rect.right - 96) + 'px';
+    pop.style.top = Math.max(12, rect.top - h - 8) + 'px';
+    inp.focus();
+  });
+}
+
+function closeProjPickerPopover() {
+  const pop = document.getElementById('projPickerPopover');
+  if (pop) pop.classList.remove('on');
+}
+
+function renderProjPickerBody() {
+  const listEl = document.getElementById('projPickerList');
+  if (!listEl) return;
+  const q = (document.getElementById('projPickerInput')?.value || '').trim().toLowerCase();
+  const assetId = state.selectedId;
+  const matched = PROJECTS.filter(p => !q || (p.name + ' ' + p.dir).toLowerCase().includes(q));
+  if (!matched.length) {
+    listEl.innerHTML = `<div style="padding:18px 10px;text-align:center;color:var(--ink-3);font-size:11.5px;">未找到匹配项目</div>`;
+    return;
+  }
+  listEl.innerHTML = matched.map(p => {
+    const rec = p.usedAssets.find(u => u.assetId === assetId);
+    const isPending = rec?.status === 'pending';
+    const isCopied = rec && rec.status !== 'pending';
+    const checkedCls = rec ? 'checked' : '';
+    const boxCls = isPending ? 'pending' : isCopied ? 'copied' : '';
+    return `<button class="pp-row ${checkedCls}" onclick="toggleAssetInProjectFromPicker('${p.id}', '${assetId}')">
+      <span class="pp-check ${boxCls}">${rec ? lu('check', 'lu-sm') : ''}</span>
+      <span style="flex:1;min-width:0;">
+        <span style="display:block;font-size:12px;font-weight:550;color:var(--ink);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.name}</span>
+        <span class="mono" style="display:block;font-size:10px;color:var(--ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${p.dir}</span>
+      </span>
+      ${isPending
+        ? `<span class="pill info">待复制</span>`
+        : isCopied
+          ? `<span class="pill ok" onclick="event.stopPropagation();closeProjPickerPopover();state.projRightTab='assets';openProject('${p.id}')" title="点击跳转该项目查看">已复制</span>`
+          : ''}
+    </button>`;
+  }).join('');
+}
+
+function toggleAssetInProjectFromPicker(projId, assetId) {
+  const proj = PROJECTS.find(p => p.id === projId);
   const a = ASSETS.find(x => x.id === assetId);
-  const proj = currentProject();
-  if (!a || !proj) return;
-  if (!proj.usedAssets.some(u => u.assetId === assetId)) {
+  if (!proj || !a) return;
+  const rec = proj.usedAssets.find(u => u.assetId === assetId);
+  if (!rec) {
     proj.usedAssets.unshift({
       assetId: a.id,
       ver: a.ver,
@@ -3673,11 +3891,149 @@ function stageAssetToProject(assetId) {
       status: 'pending',
       note: '用户在工作台选入，待 Agent 确认需求后物理复制'
     });
+    toast(`已加入《${proj.name}》待复制清单`, '查看项目', `closeProjPickerPopover();state.projRightTab='assets';openProject('${proj.id}')`);
+  } else if (rec.status === 'pending') {
+    proj.usedAssets = proj.usedAssets.filter(u => !(u.assetId === assetId && u.status === 'pending'));
+    toast(`已从《${proj.name}》移出「${a.name}」`);
+  } else {
+    closeProjPickerPopover();
+    state.projRightTab = 'assets';
+    openProject(proj.id);
+    return;
   }
-  renderAssets();
-  renderInspector();
-  renderSidebarProjects();
-  toast(`已将「${a.name}」加入《${proj.name}》待复制清单`, '查看清单', `state.projRightTab='assets';openProject('${proj.id}')`);
+  renderProjPickerBody();
+  if (state.view === 'assets') {
+    renderAssets();
+    renderInspector();
+  } else {
+    renderProjectRightRail();
+  }
+}
+
+function indexNewProjectFromPicker() {
+  indexNewProject();
+  closeProjPickerPopover();
+}
+
+/* 项目内搜索添加资产悬浮面板（以当前打开的具体项目为唯一目标） */
+let papRoleFilter = 'all';
+function openProjAssetPicker() {
+  papRoleFilter = 'all';
+  const modal = document.getElementById('projAssetPickerModal');
+  modal.classList.add('on');
+  renderProjAssetPickerShell();
+  setTimeout(() => document.getElementById('papSearchInput')?.focus(), 30);
+}
+
+function closeProjAssetPicker() {
+  document.getElementById('projAssetPickerModal')?.classList.remove('on');
+}
+
+function setPapRole(role) {
+  papRoleFilter = role;
+  document.querySelectorAll('.pap-role-chip').forEach(b => b.classList.toggle('on', b.dataset.r === role));
+  renderProjAssetPickerRows();
+}
+
+function renderProjAssetPickerShell() {
+  const proj = currentProject();
+  const dlg = document.getElementById('projAssetPickerDialog');
+  const roles = [['all', '全部'], ...Object.entries(ROLE_META).map(([k, m]) => [k, m.label])];
+  dlg.innerHTML = `
+    <div class="dlg-top">
+      <div style="min-width:0;">
+        <div class="dlg-title">${lu('plus')}<span>添加资产至《${proj.name}》</span></div>
+        <div class="mono" style="font-size:10.5px;color:var(--ink-3);margin-top:2px;">写入 ${proj.dir}/zornu.json 待复制清单，由 Agent 确认目录后物理复制</div>
+      </div>
+      <button class="icon-btn" onclick="closeProjAssetPicker()">${lu('x')}</button>
+    </div>
+    <div class="pap-toolbar">
+      <label class="search-bar" style="width:100%;">
+        ${lu('search')}
+        <input id="papSearchInput" placeholder="搜索资产名称、标签、格式或说明…" oninput="renderProjAssetPickerRows()" />
+      </label>
+      <div class="pap-roles">
+        ${roles.map(([k, l]) => `<button class="pap-role-chip ${papRoleFilter === k ? 'on' : ''}" data-r="${k}" onclick="setPapRole('${k}')">${l}</button>`).join('')}
+      </div>
+    </div>
+    <div class="pap-list" id="papList"></div>
+    <div style="display:flex;align-items:center;justify-content:space-between;margin-top:12px;padding-top:10px;box-shadow:inset 0 1px 0 var(--hairline);">
+      <span style="font-size:11.5px;color:var(--ink-3);" id="papFootStat"></span>
+      <button class="btn btn-primary btn-sm" onclick="closeProjAssetPicker()">完成</button>
+    </div>
+  `;
+  renderProjAssetPickerRows();
+}
+
+function renderProjAssetPickerRows() {
+  const listEl = document.getElementById('papList');
+  const statEl = document.getElementById('papFootStat');
+  if (!listEl) return;
+  const proj = currentProject();
+  const q = (document.getElementById('papSearchInput')?.value || '').trim().toLowerCase();
+  const matched = ASSETS.filter(a => {
+    if (papRoleFilter !== 'all' && a.role !== papRoleFilter) return false;
+    return matchesSearchQuery(a, q);
+  });
+
+  const pendingCnt = proj.usedAssets.filter(u => u.status === 'pending').length;
+  if (statEl) {
+    statEl.textContent = `当前项目共关联 ${proj.usedAssets.length} 项资产（${pendingCnt} 项待 Agent 复制）`;
+  }
+
+  if (!matched.length) {
+    listEl.innerHTML = `<div style="padding:28px 12px;text-align:center;color:var(--ink-3);">未找到匹配资产</div>`;
+    return;
+  }
+
+  listEl.innerHTML = matched.map(a => {
+    const rec = proj.usedAssets.find(u => u.assetId === a.id);
+    const isPending = rec?.status === 'pending';
+    const isCopied = rec && rec.status !== 'pending';
+    return `<div class="pap-row ${isPending ? 'staged' : ''}">
+      <div class="pap-thumb"><canvas id="pap-cv-${a.id}"></canvas></div>
+      <div style="flex:1;min-width:0;">
+        <div style="display:flex;align-items:center;gap:6px;">
+          <span style="font-size:12.5px;font-weight:580;color:var(--ink);">${a.name}</span>
+          <span class="mono" style="font-size:10.5px;color:var(--ink-3);">v${a.ver}</span>
+          <span class="pill neutral" style="height:18px;padding:0 5px;font-size:10px;">${ROLE_META[a.role].label} · ${FORM_META[a.form].label}</span>
+        </div>
+        <div style="font-size:11px;color:var(--ink-2);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px;">${a.desc}</div>
+      </div>
+      ${!rec
+        ? `<button class="btn btn-primary btn-sm" style="flex-shrink:0;" onclick="toggleAssetInCurrentProject('${a.id}')">${lu('plus', 'lu-sm')}<span>加入</span></button>`
+        : isPending
+          ? `<button class="btn btn-soft btn-sm" style="flex-shrink:0;" onclick="toggleAssetInCurrentProject('${a.id}')" title="点击从待复制清单移出">${lu('check', 'lu-sm')}<span>待复制 · 移出</span></button>`
+          : `<span class="pill ok" style="flex-shrink:0;">已在目录中</span>`}
+    </div>`;
+  }).join('');
+
+  requestAnimationFrame(() => {
+    matched.forEach(a => {
+      const cv = document.getElementById('pap-cv-' + a.id);
+      if (cv) drawPreview(cv, a.shape, 0.4);
+    });
+  });
+}
+
+function toggleAssetInCurrentProject(assetId) {
+  const proj = currentProject();
+  const a = ASSETS.find(x => x.id === assetId);
+  if (!proj || !a) return;
+  const rec = proj.usedAssets.find(u => u.assetId === assetId);
+  if (!rec) {
+    proj.usedAssets.unshift({
+      assetId: a.id,
+      ver: a.ver,
+      path: '',
+      status: 'pending',
+      note: '用户在项目面板选入，待 Agent 确认需求后物理复制'
+    });
+  } else if (rec.status === 'pending') {
+    proj.usedAssets = proj.usedAssets.filter(u => !(u.assetId === assetId && u.status === 'pending'));
+  }
+  renderProjAssetPickerRows();
+  renderProjectRightRail();
 }
 
 function unstageAssetFromProject(projId, assetId) {
@@ -3886,7 +4242,8 @@ function renderProjectRightRail(animate = false) {
 
   foot.innerHTML = state.projRightTab === 'timeline'
     ? `<button class="btn btn-primary" onclick="openFeedbackModal()">${lu('send', 'lu-sm')}<span>复制修改说明 (${cp.annotations.length})</span></button>`
-    : `<button class="btn btn-soft" style="flex:1" onclick="switchView('assets')">${lu('layout-grid', 'lu-sm')}<span>前往资产库</span></button>`;
+    : `<button class="btn btn-primary" onclick="openProjAssetPicker()">${lu('plus', 'lu-sm')}<span>搜索添加资产</span></button>
+       <button class="btn btn-soft" onclick="switchView('assets')" title="切回资产库全屏浏览">${lu('layout-grid', 'lu-sm')}</button>`;
 
   requestAnimationFrame(() => {
     syncThumb(document.getElementById('projRightSeg'));
@@ -5113,6 +5470,7 @@ function renderSpot() {
   const cmds = [
     { l: '切换网格 / 列表视图', icon: state.assetLayout === 'grid' ? 'rows-3' : 'layout-grid', m: '视图', fn: () => { switchView('assets'); setAssetLayout(state.assetLayout === 'grid' ? 'list' : 'grid'); } },
     { l: '导入资产', icon: 'upload', m: '操作', fn: () => openImport() },
+    ...(state.view === 'project' ? [{ l: `向《${currentProject().name}》添加资产`, icon: 'plus', m: '当前项目', fn: () => openProjAssetPicker() }] : []),
     ...PROJECTS.map(p => ({ l: `打开项目：${p.name}`, icon: p.icon, m: '项目', fn: () => openProject(p.id) })),
     { l: '管理 API 密钥', icon: 'key-round', m: '设置', fn: () => openKeys() },
     { l: '检查 GitHub Release 版本更新', icon: 'arrow-up-circle', m: '系统', fn: () => applyAppUpdate() },
@@ -5136,6 +5494,7 @@ function execSpot(i) { const it = spotItems[i]; closeSpotlight(); if (it) it.fn(
 
 addEventListener('click', () => {
   if (state.fpOpen) closeFilterPopover();
+  closeProjPickerPopover();
 });
 
 addEventListener('keydown', e => {
@@ -5146,7 +5505,7 @@ addEventListener('keydown', e => {
     if (e.key === 'ArrowUp') { e.preventDefault(); state.spotIdx = (state.spotIdx - 1 + spotItems.length) % spotItems.length; renderSpot(); }
     if (e.key === 'Enter') execSpot(state.spotIdx);
   }
-  if (e.key === 'Escape') { closeFilterPopover(); closeSpotlight(); closeImport(); closeKeys(); closeFeedbackModal(); }
+  if (e.key === 'Escape') { closeFilterPopover(); closeProjPickerPopover(); closeProjAssetPicker(); closeSpotlight(); closeImport(); closeKeys(); closeFeedbackModal(); }
   if (e.key === '/' && document.activeElement.tagName !== 'INPUT') {
     e.preventDefault(); switchView('assets'); document.getElementById('searchInput').focus();
   }
