@@ -195,7 +195,7 @@ CREATE TABLE IF NOT EXISTS projects (
 
 -- 5. 项目关联资产追踪表（统一追踪工作台待复制选片与已物理复制资产的对账状态）
 CREATE TABLE IF NOT EXISTS project_assets (
-    project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE ON UPDATE CASCADE,
     asset_uid       TEXT NOT NULL,                     -- "{id}@{version}"
     copied_to       TEXT NOT NULL DEFAULT '',          -- pending 时为空串 ''，copied 时为项目内相对路径如 "scripts/vehicle/"
     state           TEXT NOT NULL CHECK (state IN ('pending', 'copied')),
@@ -210,7 +210,7 @@ CREATE INDEX idx_project_assets_uid ON project_assets(asset_uid, project_id);
 -- 6. 多模态精准批注表（与 <workspace_dir>/.zornu/feedback/ 双图文件联动）
 CREATE TABLE IF NOT EXISTS feedback_notes (
     id                  TEXT PRIMARY KEY,              -- "ann_<ulid>"
-    project_id          TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
+    project_id          TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE ON UPDATE CASCADE,
     checkpoint_id       TEXT NOT NULL,                 -- 归属阶段节点 ID, 如 "cp_04"
     item_id             TEXT NOT NULL,                 -- 归属交付物 ID, 如 "it_vid" / "it_kf2"
     seq_num             INTEGER NOT NULL,              -- 节点内递增标号 #1, #2, #3...

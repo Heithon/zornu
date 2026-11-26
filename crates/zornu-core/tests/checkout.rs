@@ -255,7 +255,13 @@ fn interrupted_overwrite_restores_the_uncommitted_project_edits() {
     .unwrap();
     fs::write(stage.join("ready"), []).unwrap();
     let home = temp.path().join("library");
-    let key = blake3::hash(work.canonicalize().unwrap().to_str().unwrap().as_bytes());
+    let key = blake3::hash(
+        dunce::canonicalize(&work)
+            .unwrap()
+            .to_str()
+            .unwrap()
+            .as_bytes(),
+    );
     let journal = home
         .join("store")
         .join(format!(".checkout-{}", key.to_hex()));
@@ -281,4 +287,99 @@ fn interrupted_overwrite_restores_the_uncommitted_project_edits() {
     );
     assert!(!stage.exists());
     assert!(!journal.exists());
+}
+
+#[test]
+fn tolerates_links_inside_working_copy_and_migrates_renamed_project_id() {
+    let temp = tempdir().unwrap();
+    let (mut store, pkg) = library(temp.path());
+    let work = temp.path().join("movie");
+    project(&work, "movie");
+    let widget: SafeRelPath = "tools/widget".parse().unwrap();
+    let backup: SafeRelPath = "tools/backup".parse().unwrap();
+    store
+        .checkout_asset(&work, &pkg.uid, &widget, None, false)
+        .unwrap();
+    store
+        .checkout_asset(&work, &pkg.uid, &backup, None, false)
+        .unwrap();
+
+    let conn = db::open_in(&temp.path().join("library")).unwrap();
+    let saved_dir: String = conn
+        .query_row(
+            "SELECT workspace_dir FROM projects WHERE id='movie'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(
+        saved_dir,
+        dunce::canonicalize(&work).unwrap().to_str().unwrap()
+    );
+    #[cfg(windows)]
+    assert!(!saved_dir.starts_with(r"\\?\"));
+
+    let outside = temp.path().join("outside_deps");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("keep.txt"), b"external").unwrap();
+    let nested_link = work.join("tools/widget/node_modules_link");
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &nested_link).unwrap();
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        assert!(std::process::Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:ZORNU_TEST_LINK -Target $env:ZORNU_TEST_TARGET | Out-Null"])
+            .env("ZORNU_TEST_LINK", &nested_link)
+            .env("ZORNU_TEST_TARGET", &outside)
+            .creation_flags(0x08000000)
+            .status()
+            .unwrap()
+            .success());
+    }
+    let locked_clip = work.join("tools/widget/files/clip");
+    let mut ro = fs::metadata(&locked_clip).unwrap().permissions();
+    ro.set_readonly(true);
+    fs::set_permissions(&locked_clip, ro).unwrap();
+
+    let statuses = store.refresh_project_assets(&work).unwrap();
+    assert_eq!(statuses.len(), 2);
+    assert_eq!(statuses[0].drift_status, DriftStatus::Modified);
+    assert!(statuses[0].working_hash.is_some());
+    assert_eq!(statuses[1].drift_status, DriftStatus::Clean);
+    assert!(matches!(
+        store.checkout_asset(&work, &pkg.uid, &widget, None, false),
+        Err(StoreError::LocalChanges(path)) if path == widget
+    ));
+
+    store
+        .checkout_asset(&work, &pkg.uid, &widget, None, true)
+        .unwrap();
+    assert!(!nested_link.exists());
+    assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"external");
+    assert_eq!(
+        store.refresh_project_assets(&work).unwrap()[0].drift_status,
+        DriftStatus::Clean
+    );
+
+    let mut renamed = manifest(&work);
+    renamed["project_id"] = "movie_v2".into();
+    fs::write(work.join("zornu.json"), renamed.to_string()).unwrap();
+    assert_eq!(store.refresh_project_assets(&work).unwrap().len(), 2);
+    let ids: Vec<String> = conn
+        .prepare("SELECT id FROM projects")
+        .unwrap()
+        .query_map([], |r| r.get(0))
+        .unwrap()
+        .collect::<Result<_, _>>()
+        .unwrap();
+    assert_eq!(ids, ["movie_v2"]);
+    let count: i64 = conn
+        .query_row(
+            "SELECT count(*) FROM project_assets WHERE project_id='movie_v2'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(count, 2);
 }

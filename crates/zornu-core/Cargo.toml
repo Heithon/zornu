@@ -8,6 +8,7 @@ publish.workspace = true
 blake3.workspace = true
 cap-fs-ext.workspace = true
 cap-std.workspace = true
+dunce.workspace = true
 reflink-copy.workspace = true
 regex.workspace = true
 rusqlite.workspace = true

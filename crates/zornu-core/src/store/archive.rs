@@ -30,12 +30,13 @@ fn account_bytes(remaining: &mut u64, size: u64) -> Result<()> {
 impl AssetStore {
     /// 导出主资产和本库可用的传递依赖。目标文件创建成功时一次性可见。
     pub fn export_archive(&mut self, uid: &AssetUid, destination: &Path) -> Result<PackageBundle> {
-        let parent = destination
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."))
-            .canonicalize()?;
-        if parent.starts_with(&self.root) {
+        let parent = dunce::canonicalize(
+            destination
+                .parent()
+                .filter(|p| !p.as_os_str().is_empty())
+                .unwrap_or(Path::new(".")),
+        )?;
+        if crate::tree::within(&parent, &self.root)? {
             return Err(StoreError::UnsafePath);
         }
         self.staged(|db, root, stage| {

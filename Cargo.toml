@@ -21,6 +21,7 @@ blake3 = "1"
 cap-fs-ext = "4"
 cap-std = "4"
 clap = { version = "4", features = ["derive"] }
+dunce = "1"
 reflink-copy = { version = "0.1.33", features = ["cap-std"] }
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
 regex-lite = "0.1"

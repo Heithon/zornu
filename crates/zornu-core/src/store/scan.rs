@@ -27,8 +27,8 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-static ENV_EXPRESSION: LazyLock<Regex> =
-    LazyLock::new(|| pattern(r"\A(?:process\.env|import\.meta\.env)\.[A-Za-z_][A-Za-z0-9_]*\z"));
+static CODE_EXPRESSION: LazyLock<Regex> =
+    LazyLock::new(|| pattern(r"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\z"));
 
 fn is_likely_secret_assignment(quote: &[u8], value: &[u8]) -> bool {
     // The connector manifest maps environment variable names to vault field names.
@@ -39,7 +39,7 @@ fn is_likely_secret_assignment(quote: &[u8], value: &[u8]) -> bool {
     {
         return false;
     }
-    if quote.is_empty() && ENV_EXPRESSION.is_match(value) {
+    if quote.is_empty() && CODE_EXPRESSION.is_match(value) {
         return false;
     }
     let mut counts = [0u16; 128];

@@ -34,6 +34,10 @@ pub(crate) fn ambient(path: &Path) -> Result<Dir> {
     Ok(Dir::open_ambient_dir(path, ambient_authority())?)
 }
 
+pub(crate) fn within(path: &Path, base: &Path) -> io::Result<bool> {
+    Ok(std::fs::canonicalize(path)?.starts_with(std::fs::canonicalize(base)?))
+}
+
 pub(crate) enum Entry {
     Directory,
     File(File, bool),
@@ -95,13 +99,72 @@ pub(crate) fn digest(entries: &BTreeMap<String, Option<blake3::Hash>>) -> String
     hash.finalize().to_hex().to_string()
 }
 
+enum WorkingEntry {
+    Directory,
+    File(blake3::Hash),
+    NonStandard,
+}
+
+fn inspect_working_entry(
+    dir: &Dir,
+    prefix: &str,
+    child: &cap_std::fs::DirEntry,
+    entries: &mut BTreeMap<Vec<u8>, WorkingEntry>,
+    pending: &mut Vec<(Dir, String)>,
+) -> io::Result<()> {
+    let raw_name = child.file_name();
+    let meta = dir.symlink_metadata(&raw_name)?;
+    let portable = raw_name
+        .to_str()
+        .filter(|s| !s.contains('\\'))
+        .and_then(|s| {
+            let rel: SafeRelPath = format!("{prefix}{s}").parse().ok()?;
+            plain(&meta).ok()?;
+            Some((s, rel))
+        });
+    let Some((name, rel)) = portable else {
+        let key = [prefix.as_bytes(), raw_name.as_encoded_bytes()].concat();
+        entries.insert(key, WorkingEntry::NonStandard);
+        return Ok(());
+    };
+    let key = rel.as_str().as_bytes().to_vec();
+    if meta.is_dir() {
+        entries.insert(key, WorkingEntry::Directory);
+        pending.push((dir.open_dir_nofollow(name)?, format!("{rel}/")));
+    } else {
+        let f = dir.open_with(
+            name,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        )?;
+        let digest = blake3::Hasher::new().update_reader(f)?.finalize();
+        entries.insert(key, WorkingEntry::File(digest));
+    }
+    Ok(())
+}
+
 pub(crate) fn working_hash(dir: &Dir) -> Result<String> {
     let mut entries = BTreeMap::new();
-    walk(dir, |name, entry| {
-        entries.insert(name.to_owned(), entry.content_hash()?);
-        Ok(())
-    })?;
-    Ok(digest(&entries))
+    let mut pending = vec![(dir.try_clone()?, String::new())];
+    while let Some((current, prefix)) = pending.pop() {
+        for child in current.entries()? {
+            inspect_working_entry(&current, &prefix, &child?, &mut entries, &mut pending)?;
+        }
+    }
+    let mut hash = blake3::Hasher::new_derive_key("ZORNU package tree v1");
+    for (name, entry) in &entries {
+        let (tag, file_digest) = match entry {
+            WorkingEntry::Directory => (0u8, None),
+            WorkingEntry::File(d) => (1u8, Some(d)),
+            WorkingEntry::NonStandard => (2u8, None),
+        };
+        hash.update(&[tag]);
+        hash.update(&(name.len() as u64).to_le_bytes());
+        hash.update(name);
+        if let Some(digest) = file_digest {
+            hash.update(digest.as_bytes());
+        }
+    }
+    Ok(hash.finalize().to_hex().to_string())
 }
 
 /// Clone from the already opened source. A cross-volume or unsupported clone falls back to copying.

@@ -39,6 +39,35 @@ fn rename_new(from: &Dir, old: &str, to: &Dir, new: &str) -> io::Result<()> {
     }
 }
 
+#[cfg(windows)]
+fn clear_readonly(root: &Dir, name: &str) -> io::Result<()> {
+    use cap_fs_ext::DirExt;
+    let mut top = root.symlink_metadata(name)?.permissions();
+    if top.readonly() {
+        top.set_readonly(false);
+        root.set_permissions(name, top)?;
+    }
+    let mut stack = vec![root.open_dir_nofollow(name)?];
+    while let Some(dir) = stack.pop() {
+        for entry in dir.entries()? {
+            let child = entry?.file_name();
+            let meta = dir.symlink_metadata(&child)?;
+            if cap_std::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
+                continue;
+            }
+            let mut perms = meta.permissions();
+            if perms.readonly() {
+                perms.set_readonly(false);
+                dir.set_permissions(&child, perms)?;
+            }
+            if meta.is_dir() {
+                stack.push(dir.open_dir_nofollow(&child)?);
+            }
+        }
+    }
+    Ok(())
+}
+
 impl Workspace {
     fn begin(&self, plan: Option<&CopyPlan<'_>>) -> Result<(Intent, Dir)> {
         let mut marker = tempfile::Builder::new()
@@ -81,6 +110,8 @@ impl Workspace {
             rename_new(&self.control, name, &self.control, &done)?;
         }
         if exists(&self.control, &done)? {
+            #[cfg(windows)]
+            clear_readonly(&self.control, &done)?;
             self.control.remove_dir_all(&done)?;
         }
         fs::remove_file(&self.journal_path)?;

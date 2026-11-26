@@ -169,12 +169,12 @@ fn create(dir: &Dir, name: &str, data: &[u8]) -> Result<()> {
 impl Workspace {
     pub fn open(path: &Path, store: &Path) -> Result<Self> {
         let dir = tree::ambient(path)?;
-        let path = path.canonicalize()?;
+        let path = dunce::canonicalize(path)?;
         let library = store
             .parent()
             .expect("library contains store")
             .to_path_buf();
-        if path.starts_with(&library) {
+        if tree::within(&path, &library)? {
             return Err(StoreError::UnsafePath);
         }
         tree::plain(&dir.symlink_metadata(MANIFEST)?)?;
@@ -275,14 +275,13 @@ impl Workspace {
         }
         // The selected directory may be new. Resolve its deepest existing ancestor so
         // filesystem aliases (including NTFS casing) still identify an embedded library.
-        if self.library.starts_with(&self.path) {
+        if tree::within(&self.library, &self.path)? {
+            let lib = fs::canonicalize(&self.library)?;
             let path = self.path.join(name);
             for ancestor in path.ancestors() {
-                match ancestor.canonicalize() {
+                match fs::canonicalize(ancestor) {
                     Ok(real) => {
-                        if real.starts_with(&self.library)
-                            || (ancestor == path && self.library.starts_with(real))
-                        {
+                        if real.starts_with(&lib) || (ancestor == path && lib.starts_with(real)) {
                             return Err(StoreError::UnsafePath);
                         }
                         break;
@@ -372,16 +371,23 @@ impl Workspace {
         states: &[ProjectCopyStatus],
     ) -> Result<()> {
         let id = &doc.manifest.project_id;
-        let written = tx.execute(
-            "INSERT INTO projects(id,name,project_type,workspace_dir,manifest_json,updated_at)
-             VALUES (?1,?2->>'name',?2->>'project_type',?3,?2,unixepoch())
-             ON CONFLICT(id) DO UPDATE SET name=excluded.name, project_type=excluded.project_type,
-             manifest_json=excluded.manifest_json, dir_status='online', updated_at=excluded.updated_at
-             WHERE projects.workspace_dir=excluded.workspace_dir",
-            params![id, text, self.path.to_str().expect("validated workspace path")])?;
-        if written == 0 {
+        let workspace = self.path.to_str().expect("validated workspace path");
+        let conflict: bool = tx.query_row(
+            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND workspace_dir<>?2)",
+            params![id, workspace],
+            |r| r.get(0),
+        )?;
+        if conflict {
             return Err(StoreError::ProjectConflict("项目 ID 已由另一目录使用"));
         }
+        tx.execute(
+            "INSERT INTO projects(id,name,project_type,workspace_dir,manifest_json,updated_at)
+             VALUES (?1,?2->>'name',?2->>'project_type',?3,?2,unixepoch())
+             ON CONFLICT(workspace_dir) DO UPDATE SET id=excluded.id, name=excluded.name,
+             project_type=excluded.project_type, manifest_json=excluded.manifest_json,
+             dir_status='online', updated_at=excluded.updated_at",
+            params![id, text, workspace],
+        )?;
         let assets = serde_json::to_string(&doc.manifest.assets)?;
         tx.execute(
             "DELETE FROM project_assets WHERE project_id=?1 AND NOT EXISTS (

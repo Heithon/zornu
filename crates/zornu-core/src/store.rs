@@ -121,7 +121,7 @@ impl AssetStore {
         fs::create_dir_all(&root)?;
         plain_directory(&root)?;
         let store = Self {
-            root: root.canonicalize()?,
+            root: dunce::canonicalize(&root)?,
             db,
         };
         if existing_directory(&store.root.join(".staging"))? {
@@ -159,7 +159,7 @@ impl AssetStore {
     }
 
     pub fn register(&mut self, source: &Path) -> Result<PackageReceipt> {
-        if self.root.starts_with(source.canonicalize()?) {
+        if crate::tree::within(&self.root, source)? {
             return Err(StoreError::UnsafePath);
         }
         self.staged(|db, root, stage| {

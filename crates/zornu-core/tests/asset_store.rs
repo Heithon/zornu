@@ -333,7 +333,7 @@ fn allows_benign_3d_keys_and_rejects_unlisted_outside_files() {
     fs::write(source.join("files/clip.bin"), glb).unwrap();
     fs::write(
         source.join("AGENT_GUIDE.md"),
-        "shape_key = \"Mouth_Smile_Wide_Left\"\nanimation_key = \"renders/cp04/playblast_v4.mp4\"\nconst apiKey = import.meta.env.VITE_PUBLIC_TOKEN_NAME;\n",
+        "shape_key = \"Mouth_Smile_Wide_Left\"\nanimation_key = \"renders/cp04/playblast_v4.mp4\"\nconst apiKey = import.meta.env.VITE_PUBLIC_TOKEN_NAME;\ntoken = secrets.token_urlsafe(32)\napi_key = config.credentials.api_key\n",
     )
     .unwrap();
     manifest["files"][0]["blake3"] = glb_hash.into();
