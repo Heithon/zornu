@@ -1,6 +1,6 @@
 use axum::{
     Router,
-    http::{HeaderMap, StatusCode},
+    http::{HeaderMap, StatusCode, Uri},
     routing::get,
 };
 use serde_json::{Value, json};
@@ -39,6 +39,30 @@ fn definition(state: &AppState) -> (SystemEntry, CredentialDefinition) {
 
 use crate::http_tests::host;
 
+async fn open_form(client: &reqwest::Client, url: &str) -> CredentialDefinition {
+    let page = client
+        .get(url)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+    assert_eq!(
+        page.text().await.unwrap(),
+        include_str!("credential-form.html")
+    );
+    client
+        .get(format!("{url}/definition"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap()
+}
+
 async fn submit(client: &reqwest::Client, url: &str, secret: &str) -> Value {
     let body = json!({"test":secret});
     assert_eq!(
@@ -64,18 +88,23 @@ async fn offline_form_accepts_only_its_ticket_and_shuts_down_after_submission() 
     let state = AppState::local(temp.path().to_owned()).unwrap();
     let (_cleanup, mut def) = definition(&state);
     let handshake = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = handshake.local_addr().unwrap();
+    let request_target = "/verify?scope=read%2Fjobs&tenant=blue";
     def.handshake = Some(CredentialHandshake {
-        url: format!("http://{}/verify", handshake.local_addr().unwrap()),
+        url: format!("HTTP://{address}/unused/..{request_target}#local-only"),
         field: "test".into(),
         header: "X-Test-Key".into(),
     });
     let check = tokio::spawn(async move {
         let server = Router::new().route(
             "/verify",
-            get(|headers: HeaderMap| async move {
-                if headers
-                    .get("X-Test-Key")
-                    .is_some_and(|v| v == "zornu-test-ephemeral-value")
+            get(move |uri: Uri, headers: HeaderMap| async move {
+                if uri
+                    .path_and_query()
+                    .is_some_and(|v| v.as_str() == request_target)
+                    && headers
+                        .get("X-Test-Key")
+                        .is_some_and(|v| v == "zornu-test-ephemeral-value")
                 {
                     StatusCode::NO_CONTENT
                 } else {
@@ -99,10 +128,10 @@ async fn offline_form_accepts_only_its_ticket_and_shuts_down_after_submission() 
     let url = receive.await.unwrap();
     let base = url.split("/api/").next().unwrap();
     let client = reqwest::Client::builder().no_proxy().build().unwrap();
-    assert_eq!(
-        client.get(&url).send().await.unwrap().status(),
-        StatusCode::OK
-    );
+    let shown = open_form(&client, &url).await.handshake.unwrap();
+    assert_eq!(shown.url, format!("http://{address}{request_target}"));
+    assert_eq!(shown.field, "test");
+    assert_eq!(shown.header, "X-Test-Key");
     for forbidden in [
         "/mcp",
         "/api/projects",
@@ -256,6 +285,9 @@ async fn online_keyring_input_and_connector_redact_mcp_sse_output_and_database()
     .await
     .unwrap();
     let url = format!("http://{address}{}", entry.url);
+    let shown = open_form(&client, &url).await;
+    assert_eq!(shown.fields, ["test"]);
+    assert!(shown.handshake.is_none());
     let secret = format!("zornu-test-runtime-{:016x}", getrandom::u64().unwrap());
     let result = submit(&client, &url, &secret).await;
     assert_eq!(result, json!({"status":"configured"}));

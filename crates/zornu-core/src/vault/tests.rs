@@ -106,7 +106,7 @@ async fn operating_system_keyring_handshake_isolated_and_single_use() {
 async fn expired_prompt_and_changed_destination_are_rejected_before_handshake() {
     let tmp = tempfile::tempdir().unwrap();
     let vault = Vault::new(tmp.path());
-    let mut def = definition(Some("http://127.0.0.1:1/before".into()));
+    let mut def = definition(Some("http://127.0.0.1:1/before#local-only".into()));
     vault.define(&def).unwrap();
     let one = vault.begin(&def.provider).unwrap();
     vault
@@ -123,11 +123,33 @@ async fn expired_prompt_and_changed_destination_are_rejected_before_handshake() 
     let two = vault.begin(&def.provider).unwrap();
     def.handshake.as_mut().unwrap().url = "http://127.0.0.1:1/after".into();
     vault.define(&def).unwrap();
+    assert_eq!(
+        vault.form(&two.nonce).unwrap().handshake.unwrap().url,
+        "http://127.0.0.1:1/before"
+    );
     assert!(matches!(
         vault.submit(&two.nonce, fields("test")).await,
         Err(VaultError::Changed)
     ));
     assert!(two.wait().await.is_err());
+}
+
+#[test]
+fn form_exposes_the_network_host_and_full_request_target() {
+    let tmp = tempfile::tempdir().unwrap();
+    let vault = Vault::new(tmp.path());
+    let def = definition(Some(
+        "HTTPS://BÜCHER.example:443/unused/../verify?scope=read%2Fjobs&v=2#local-only".into(),
+    ));
+    vault.define(&def).unwrap();
+    let prompt = vault.begin(&def.provider).unwrap();
+    let shown = vault.form(&prompt.nonce).unwrap().handshake.unwrap();
+    assert_eq!(
+        shown.url,
+        "https://xn--bcher-kva.example/verify?scope=read%2Fjobs&v=2"
+    );
+    assert_eq!(shown.field, "KEY");
+    assert_eq!(shown.header, "Authorization");
 }
 
 #[tokio::test]

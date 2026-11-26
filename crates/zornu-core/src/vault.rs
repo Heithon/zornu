@@ -145,7 +145,12 @@ impl Vault {
             .get(nonce)
             .filter(|t| t.expires > Instant::now() && !t.sender.is_closed())
             .ok_or(VaultError::Expired)?;
-        Ok(ticket.definition.clone())
+        // Keep the original ticket intact for the submit-time definition comparison.
+        let mut definition = ticket.definition.clone();
+        if let Some(spec) = &mut definition.handshake {
+            spec.url = handshake_url(&spec.url)?.into();
+        }
+        Ok(definition)
     }
 
     pub async fn submit(&self, nonce: &str, fields: SecretFields) -> Result<CredentialReceipt> {
@@ -247,7 +252,7 @@ fn validate(def: &CredentialDefinition) -> Result<()> {
         return Err(VaultError::InvalidFields);
     }
     if let Some(spec) = &def.handshake {
-        let url = Url::parse(&spec.url).map_err(|_| VaultError::InvalidFields)?;
+        let url = handshake_url(&spec.url)?;
         let local = url.host_str().is_some_and(|host| {
             host.trim_matches(['[', ']'])
                 .parse::<IpAddr>()
@@ -266,13 +271,19 @@ fn validate(def: &CredentialDefinition) -> Result<()> {
     Ok(())
 }
 
+fn handshake_url(raw: &str) -> Result<Url> {
+    let mut url = Url::parse(raw).map_err(|_| VaultError::InvalidFields)?;
+    url.set_fragment(None);
+    Ok(url)
+}
+
 async fn verify(spec: &CredentialHandshake, secret: &str) -> Result<bool> {
     let client = reqwest::Client::builder()
         .redirect(reqwest::redirect::Policy::none())
         .timeout(Duration::from_secs(10))
         .build()
         .map_err(|_| VaultError::Handshake)?;
-    let request = client.get(&spec.url);
+    let request = client.get(handshake_url(&spec.url)?);
     let request = if spec.header.eq_ignore_ascii_case(AUTHORIZATION.as_str()) {
         request.bearer_auth(secret)
     } else {

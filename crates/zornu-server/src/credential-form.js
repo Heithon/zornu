@@ -8,7 +8,20 @@ async function load() {
   if (!response.ok) throw new Error("填写链接已失效，请重新发起录入。");
   const definition = await response.json();
   document.getElementById("heading").textContent = definition.display_name + " · 设置访问密钥";
-  save.textContent = definition.handshake ? "保存并验证" : "保存";
+  const handshake = definition.handshake;
+  const scope = document.getElementById("scope");
+  if (handshake) {
+    document.getElementById("target-host").textContent = new URL(handshake.url).host;
+    document.getElementById("target-field").textContent = handshake.field;
+    document.getElementById("target-header").textContent =
+      handshake.header.toLowerCase() === "authorization" ? handshake.header + "（Bearer）" : handshake.header;
+    document.getElementById("target-url").textContent = handshake.url;
+    scope.textContent = "提交时只会向下方地址发送所列字段。验证通过后，凭据将保存到本机系统密钥库。";
+    document.getElementById("handshake").hidden = false;
+    save.textContent = "验证并保存";
+  } else {
+    scope.textContent = "本次录入仅将凭据保存到本机系统密钥库。";
+  }
   for (const field of definition.fields) {
     const label = document.createElement("label");
     label.textContent = field;
@@ -21,8 +34,12 @@ async function load() {
     sources.set(field,input);
   }
   save.disabled = false;
+  form.hidden = false;
 }
-load().catch(error => { status.textContent = error.message; });
+load().catch(error => {
+  document.getElementById("scope").hidden = true;
+  status.textContent = error.message;
+});
 form.addEventListener("submit", async event => {
   event.preventDefault();
   save.disabled = true;
