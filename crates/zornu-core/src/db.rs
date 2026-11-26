@@ -40,7 +40,7 @@ pub fn open() -> Result<Connection> {
     open_in(&data_home()?)
 }
 
-pub(crate) fn data_home() -> Result<PathBuf> {
+pub fn data_home() -> Result<PathBuf> {
     match env::var_os("ZORNU_HOME") {
         Some(path) if path.is_empty() => Err(DbError::MissingHome),
         Some(path) => Ok(path.into()),
@@ -71,11 +71,14 @@ pub fn open_in(home: &Path) -> Result<Connection> {
         "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -8192;",
     )?;
     match conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
-        1 => {}
-        0 => {
+        2 => {}
+        version @ (0 | 1) => {
             let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-            tx.execute_batch(include_str!("../migrations/0001_init.sql"))?;
-            tx.pragma_update(None, "user_version", 1)?;
+            if version == 0 {
+                tx.execute_batch(include_str!("../migrations/0001_init.sql"))?;
+            }
+            tx.execute_batch(include_str!("../migrations/0002_projects.sql"))?;
+            tx.pragma_update(None, "user_version", 2)?;
             tx.commit()?;
         }
         other => return Err(DbError::SchemaVersion(other)),

@@ -45,6 +45,14 @@ pub enum StoreError {
     MissingAsset(AssetUid),
     #[error("项目资产操作冲突：{0}")]
     ProjectConflict(&'static str),
+    #[error("找不到已登记的项目")]
+    UnknownProject,
+    #[error("找不到指定的阶段节点或交付物")]
+    UnknownDeliverable,
+    #[error("无效的批注：{0}")]
+    InvalidFeedback(&'static str),
+    #[error("项目监听失败：{0}")]
+    Watch(#[from] notify_debouncer_mini::notify::Error),
     #[error("目标 {0:?} 的项目副本已修改，请显式确认覆盖")]
     LocalChanges(SafeRelPath),
 }

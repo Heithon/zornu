@@ -114,6 +114,18 @@ pub enum DeliverableItem {
     },
 }
 
+impl DeliverableItem {
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Video { id, .. }
+            | Self::Image { id, .. }
+            | Self::Audio { id, .. }
+            | Self::Model3d { id, .. }
+            | Self::Link { id, .. } => id,
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct Checkpoint {
     pub id: CheckpointId,

@@ -2,5 +2,7 @@
 
 pub mod checkout;
 pub mod db;
+pub mod feedback;
+pub mod indexer;
 pub mod store;
 mod tree;

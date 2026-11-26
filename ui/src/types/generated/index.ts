@@ -104,6 +104,8 @@ export type DeliverableItem = { "kind": "video", id: string, title: string, path
 
 export type DependencyLock = { assets?: Array<AssetUid>, runtimes?: Array<string>, };
 
+export type DirectoryStatus = "online" | "missing";
+
 export type DriftStatus = "clean" | "modified" | "missing";
 
 export type Driver = "uv_script" | "blender_python" | "node_script" | "binary";
@@ -111,6 +113,10 @@ export type Driver = "uv_script" | "blender_python" | "node_script" | "binary";
 export type Execution = { driver: Driver, entry: SafeRelPath, timeout_sec?: number | null, };
 
 export type FeedbackAnchor = { "kind": "spatial2d", video_frame?: VideoFrameRef | null, shape: Shape2d, } | { "kind": "video_range", start_sec: number, end_sec: number, start_frame: number, end_frame: number, } | { "kind": "audio_range", start_sec: number, end_sec: number, } | { "kind": "surface3d", mesh_name: string, local_xyz: [number, number, number], world_xyz: [number, number, number], normal: [number, number, number], camera_orbit: [number, number], };
+
+export type FeedbackNote = { id: string, project_id: string, checkpoint_id: CheckpointId, item_id: string, seq_num: number, anchor: FeedbackAnchor, note: string, status: FeedbackStatus, created_at: string, raw_snapshot_rel?: SafeRelPath | null, marked_snapshot_rel?: SafeRelPath | null, raw_snapshot_path?: string | null, marked_snapshot_path?: string | null, };
+
+export type FeedbackStatus = "open" | "resolved";
 
 export type HexColor = `#${string}`;
 
@@ -141,6 +147,8 @@ export type ProjectAsset = { "state": "pending", uid: AssetUid, note?: string | 
 export type ProjectCopyStatus = { uid: AssetUid, copied_to: SafeRelPath, source_hash: string, working_hash?: string | null, drift_status: DriftStatus, };
 
 export type ProjectEntry = { "kind": "file", id: string, label: string, target: SafeRelPath, } | { "kind": "command", id: string, label: string, command: string, url?: string | null, };
+
+export type ProjectEvent = { "type": "project_updated", project_id: string, } | { "type": "checkpoint_pushed", project_id: string, checkpoint_id: CheckpointId, code?: string | null, title: string, } | { "type": "feedback_changed", project_id: string, checkpoint_id?: CheckpointId | null, } | { "type": "project_index_error", project_id?: string | null, message: string, };
 
 export type ProjectIndexRequest = { project_dir: string, name?: string | null, project_type?: ProjectType | null, };
 
@@ -179,6 +187,8 @@ entries: Array<ProjectEntry>,
 checkpoints: Array<Checkpoint>, };
 
 export type ProjectPushRequest = { project_dir: string, title: string, summary: string, items: Array<DeliverableItem>, entries?: Array<ProjectEntry> | null, };
+
+export type ProjectSnapshot = { manifest: ProjectManifest, workspace_dir: string, dir_status: DirectoryStatus, unread_checkpoint_id?: CheckpointId | null, asset_statuses: Array<ProjectCopyStatus>, };
 
 export type ProjectType = "video" | "game" | "hybrid";
 

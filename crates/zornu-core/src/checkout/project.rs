@@ -9,7 +9,10 @@ use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
-use zornu_types::{AssetUid, ProjectAsset, ProjectCopyStatus, ProjectManifest, SafeRelPath};
+use zornu_types::{
+    AssetUid, Checkpoint, ProjectAsset, ProjectCopyStatus, ProjectEntry, ProjectManifest,
+    ProjectType, SafeRelPath,
+};
 
 use crate::{
     store::{Result, StoreError, scan},
@@ -19,12 +22,13 @@ use crate::{
 const MANIFEST: &str = "zornu.json";
 const CONTROL: &str = ".zornu";
 mod publish;
+pub(crate) use publish::rename_new;
 
 fn target_key(path: &SafeRelPath) -> String {
     format!("{}/", path.as_str().trim_end_matches('/').to_lowercase())
 }
 
-pub(super) struct Document {
+pub(crate) struct Document {
     before: String,
     raw: Value,
     pub manifest: ProjectManifest,
@@ -32,6 +36,47 @@ pub(super) struct Document {
 }
 
 impl Document {
+    pub(crate) fn prepend_checkpoint(
+        &mut self,
+        cp: Checkpoint,
+        entries: Option<Vec<ProjectEntry>>,
+    ) -> Result<()> {
+        let object = self.raw.as_object_mut().expect("parsed project object");
+        object
+            .entry("checkpoints")
+            .or_insert_with(|| Value::Array(Vec::new()))
+            .as_array_mut()
+            .expect("parsed checkpoints")
+            .insert(0, serde_json::to_value(&cp)?);
+        self.manifest.checkpoints.insert(0, cp);
+        if let Some(entries) = entries {
+            let rows = object
+                .entry("entries")
+                .or_insert_with(|| Value::Array(Vec::new()))
+                .as_array_mut()
+                .expect("parsed entries");
+            for entry in entries {
+                let raw = serde_json::to_value(&entry)?;
+                if let Some(i) = rows.iter().position(|old| old["id"] == raw["id"]) {
+                    if rows[i]["kind"] == raw["kind"] {
+                        rows[i]
+                            .as_object_mut()
+                            .expect("parsed entry")
+                            .extend(raw.as_object().expect("entry object").clone());
+                    } else {
+                        rows[i] = raw;
+                    }
+                    self.manifest.entries[i] = entry;
+                } else {
+                    rows.push(raw);
+                    self.manifest.entries.push(entry);
+                }
+            }
+        }
+        self.changed = true;
+        Ok(())
+    }
+
     pub fn pending(&self, uid: &AssetUid) -> Option<usize> {
         self.manifest.assets.iter().position(
             |item| matches!(item, ProjectAsset::Pending { uid: selected, .. } if selected == uid),
@@ -117,22 +162,22 @@ impl Document {
     }
 }
 
-pub(super) struct CopyPlan<'a> {
+pub(crate) struct CopyPlan<'a> {
     pub source: Dir,
     pub dest: &'a SafeRelPath,
     pub hash: &'a str,
     pub target: Target,
 }
 
-pub(super) enum Target {
+pub(crate) enum Target {
     Vacant,
     Empty,
     Tracked,
 }
 
-pub(super) struct Workspace {
+pub(crate) struct Workspace {
     dir: Dir,
-    control: Dir,
+    pub(crate) control: Dir,
     path: PathBuf,
     library: PathBuf,
     journal_path: PathBuf,
@@ -150,7 +195,7 @@ fn exists(dir: &Dir, name: &str) -> Result<bool> {
     }
 }
 
-fn make_dir(parent: &Dir, name: &str) -> Result<Dir> {
+pub(crate) fn make_dir(parent: &Dir, name: &str) -> Result<Dir> {
     match parent.create_dir(name) {
         Ok(()) => {}
         Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
@@ -159,7 +204,7 @@ fn make_dir(parent: &Dir, name: &str) -> Result<Dir> {
     tree::child_dir(parent, name)
 }
 
-fn create(dir: &Dir, name: &str, data: &[u8]) -> Result<()> {
+pub(crate) fn create(dir: &Dir, name: &str, data: &[u8]) -> Result<()> {
     let mut file = dir.open_with(name, OpenOptions::new().write(true).create_new(true))?;
     file.write_all(data)?;
     file.sync_all()?;
@@ -168,6 +213,10 @@ fn create(dir: &Dir, name: &str, data: &[u8]) -> Result<()> {
 
 impl Workspace {
     pub fn open(path: &Path, store: &Path) -> Result<Self> {
+        Self::open_inner(path, store, false)
+    }
+
+    fn open_inner(path: &Path, store: &Path, initialize: bool) -> Result<Self> {
         let dir = tree::ambient(path)?;
         let path = dunce::canonicalize(path)?;
         let library = store
@@ -177,7 +226,9 @@ impl Workspace {
         if tree::within(&path, &library)? {
             return Err(StoreError::UnsafePath);
         }
-        tree::plain(&dir.symlink_metadata(MANIFEST)?)?;
+        if !initialize {
+            Self::open_manifest(&dir)?;
+        }
         let control = make_dir(&dir, CONTROL)?;
         exists(&control, "checkout.lock")?;
         let lock = control
@@ -206,14 +257,61 @@ impl Workspace {
         })
     }
 
+    pub(crate) fn register(
+        path: &Path,
+        store: &Path,
+        db: &Connection,
+        name: Option<&str>,
+        kind: Option<ProjectType>,
+    ) -> Result<Self> {
+        let work = Self::open_inner(path, store, true)?;
+        if !exists(&work.dir, MANIFEST)? {
+            let project_name = name
+                .or_else(|| work.path.file_name()?.to_str())
+                .ok_or(StoreError::Layout("初始化项目需要名称"))?;
+            let manifest = ProjectManifest {
+                schema: Some("https://zornu.local/schemas/zornu.schema.json".into()),
+                project_id: crate::indexer::new_id(db, "proj")?,
+                name: project_name.to_owned(),
+                project_type: kind.unwrap_or(ProjectType::Hybrid),
+                summary: String::new(),
+                assets: vec![],
+                entries: vec![],
+                checkpoints: vec![],
+            };
+            let data = serde_json::to_vec_pretty(&manifest)?;
+            scan::check(&data)?;
+            let tmp = format!("init-{}.tmp", manifest.project_id);
+            create(&work.control, &tmp, &data)?;
+            match publish::rename_new(&work.control, &tmp, &work.dir, MANIFEST) {
+                Ok(()) => {}
+                Err(e) => {
+                    work.control.remove_file(&tmp)?;
+                    if e.kind() != io::ErrorKind::AlreadyExists {
+                        return Err(e.into());
+                    }
+                }
+            }
+        }
+        Ok(work)
+    }
+
+    fn open_manifest(dir: &Dir) -> Result<cap_std::fs::File> {
+        let file = dir.open_with(
+            MANIFEST,
+            OpenOptions::new().read(true).follow(FollowSymlinks::No),
+        )?;
+        let metadata = file.metadata()?;
+        tree::plain(&metadata)?;
+        if !metadata.is_file() {
+            return Err(StoreError::UnsafePath);
+        }
+        Ok(file)
+    }
+
     fn manifest_text(&self) -> Result<String> {
-        tree::plain(&self.dir.symlink_metadata(MANIFEST)?)?;
         let mut text = String::new();
-        self.dir
-            .open_with(
-                MANIFEST,
-                OpenOptions::new().read(true).follow(FollowSymlinks::No),
-            )?
+        Self::open_manifest(&self.dir)?
             .take(crate::store::METADATA_LIMIT + 1)
             .read_to_string(&mut text)?;
         if text.len() as u64 > crate::store::METADATA_LIMIT {
@@ -372,15 +470,21 @@ impl Workspace {
     ) -> Result<()> {
         let id = &doc.manifest.project_id;
         let workspace = self.path.to_str().expect("validated workspace path");
-        if let Some(bound) = tx
+        let previous = tx
             .query_row(
-                "SELECT id FROM projects WHERE workspace_dir=?1",
-                [workspace],
-                |r| r.get::<_, String>(0),
+                "SELECT id, manifest_json->>'$.checkpoints[0].id',
+                    manifest_json<>?2 OR dir_status<>'online' FROM projects WHERE workspace_dir=?1",
+                params![workspace, text],
+                |r| {
+                    Ok((
+                        r.get::<_, String>(0)?,
+                        r.get::<_, Option<String>>(1)?,
+                        r.get::<_, bool>(2)?,
+                    ))
+                },
             )
-            .optional()?
-            && bound != *id
-        {
+            .optional()?;
+        if previous.as_ref().is_some_and(|(bound, _, _)| bound != id) {
             return Err(StoreError::ProjectConflict("项目目录已绑定另一项目 ID"));
         }
         let written = tx.execute(
@@ -394,6 +498,7 @@ impl Workspace {
         if written == 0 {
             return Err(StoreError::ProjectConflict("项目 ID 已由另一目录使用"));
         }
+        crate::indexer::head_changed(tx, &doc.manifest, previous)?;
         let assets = serde_json::to_string(&doc.manifest.assets)?;
         tx.execute(
             "DELETE FROM project_assets WHERE project_id=?1 AND NOT EXISTS (
@@ -405,18 +510,20 @@ impl Workspace {
             SELECT ?1,value->>'uid',rtrim(coalesce(value->>'copied_to',''),'/'),value->>'state',value->>'source_hash',value->>'note',unixepoch()
             FROM json_each(?2) WHERE true ON CONFLICT(project_id,asset_uid,copied_to) DO UPDATE SET
             state=excluded.state,note=excluded.note,source_hash=excluded.source_hash,updated_at=excluded.updated_at,
-            drift_status=CASE WHEN project_assets.source_hash IS excluded.source_hash THEN project_assets.drift_status END",
+            drift_status=CASE WHEN project_assets.source_hash IS excluded.source_hash THEN project_assets.drift_status END,
+            working_hash=CASE WHEN project_assets.source_hash IS excluded.source_hash THEN project_assets.working_hash END",
             params![id, assets])?;
         for state in states {
             tx.prepare_cached(
-                "UPDATE project_assets SET drift_status=json_extract(?4,'$')
+                "UPDATE project_assets SET drift_status=json_extract(?4,'$'),working_hash=?5
                 WHERE project_id=?1 AND asset_uid=?2 AND copied_to=?3",
             )?
             .execute(params![
                 id,
                 state.uid.as_str(),
                 state.copied_to.as_str().trim_end_matches('/'),
-                serde_json::to_string(&state.drift_status)?
+                serde_json::to_string(&state.drift_status)?,
+                state.working_hash.as_deref()
             ])?;
         }
         Ok(())

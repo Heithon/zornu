@@ -1,5 +1,5 @@
 //! 项目选片、物理复制及本地修改对账。
-mod project;
+pub(crate) mod project;
 
 use std::path::Path;
 
@@ -12,7 +12,7 @@ use crate::{
 use project::{CopyPlan, Document, Target, Workspace};
 
 impl AssetStore {
-    fn project(&mut self, path: &Path) -> Result<(Workspace, Document)> {
+    pub(crate) fn project(&mut self, path: &Path) -> Result<(Workspace, Document)> {
         let work = Workspace::open(path, &self.root)?;
         work.recover(&mut self.db)?;
         let doc = work.read()?;

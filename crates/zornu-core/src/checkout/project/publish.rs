@@ -21,7 +21,7 @@ struct Intent {
     copy: Option<(SafeRelPath, String)>,
 }
 
-fn rename_new(from: &Dir, old: &str, to: &Dir, new: &str) -> io::Result<()> {
+pub(crate) fn rename_new(from: &Dir, old: &str, to: &Dir, new: &str) -> io::Result<()> {
     #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
     {
         use rustix::fs::{RenameFlags, renameat_with};
@@ -163,7 +163,7 @@ impl Workspace {
         Ok(())
     }
 
-    pub(in crate::checkout) fn recover(&self, db: &mut Connection) -> Result<()> {
+    pub(crate) fn recover(&self, db: &mut Connection) -> Result<()> {
         let journal = match fs::File::open(&self.journal_path) {
             Ok(f) => f,
             Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
@@ -207,7 +207,7 @@ impl Workspace {
         self.finish(&intent)
     }
 
-    pub(in crate::checkout) fn save(
+    pub(crate) fn save(
         &self,
         db: &mut Connection,
         doc: &Document,
