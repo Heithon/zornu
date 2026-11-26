@@ -3,6 +3,7 @@
 mod asset;
 mod boundary;
 mod feedback;
+mod http;
 mod package;
 mod project;
 mod tools;
@@ -13,6 +14,7 @@ pub use boundary::{
     TagFacet,
 };
 pub use feedback::*;
+pub use http::*;
 pub use package::*;
 pub use project::*;
 pub use tools::*;
