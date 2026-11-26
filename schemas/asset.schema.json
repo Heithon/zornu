@@ -1,0 +1,352 @@
+{
+  "$id": "https://zornu.local/schemas/asset.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "AssetManifest",
+  "description": "自包含标准资产包的元数据、空间规格与连接器调用约定。",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "编辑器使用的 JSON Schema 地址。",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "auth": {
+      "description": "云端连接器依赖的系统密钥服务标识与环境变量映射。",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Auth"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "category": {
+      "description": "资产所属的六大分类。",
+      "$ref": "#/$defs/Category"
+    },
+    "execution": {
+      "description": "云端连接器由后端隔离注入密钥执行时的脚本配置。",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Execution"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "files": {
+      "description": "包内文件相对路径与 BLAKE3 摘要。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/AssetFile"
+      }
+    },
+    "form": {
+      "description": "自包含包内载荷形态。",
+      "$ref": "#/$defs/AssetForm"
+    },
+    "id": {
+      "description": "跨版本稳定的资产标识。",
+      "type": "string"
+    },
+    "modality": {
+      "description": "主要文件格式类别。",
+      "$ref": "#/$defs/Modality"
+    },
+    "name": {
+      "description": "资产在工作台中的显示名称。",
+      "type": "string"
+    },
+    "params": {
+      "description": "云端连接器调用参数定义（常规资产无需配置）。",
+      "type": [
+        "object",
+        "null"
+      ],
+      "additionalProperties": {
+        "$ref": "#/$defs/Parameter"
+      }
+    },
+    "parent_uid": {
+      "description": "预设关联的父资产或派生来源 `id@version`。",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "requirements": {
+      "description": "外部运行时与操作系统要求。",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/Requirements"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "role": {
+      "description": "资产在创作流程中的功能角色（含多资产工作流模板）。",
+      "$ref": "#/$defs/AssetRole"
+    },
+    "spatial_profile": {
+      "description": "3D 资产的坐标系、贴地偏移与骨骼节点映射。",
+      "anyOf": [
+        {
+          "$ref": "#/$defs/SpatialProfile"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "summary": {
+      "description": "检索列表展示的一句话摘要。",
+      "type": "string"
+    },
+    "tags": {
+      "description": "题材、风格、氛围与特性四维分面标签。",
+      "type": "array",
+      "items": {
+        "type": "string"
+      }
+    },
+    "version": {
+      "description": "当前资产语义化版本。",
+      "type": "string"
+    }
+  },
+  "required": [
+    "id",
+    "version",
+    "name",
+    "role",
+    "form",
+    "modality",
+    "category",
+    "tags",
+    "summary",
+    "files"
+  ],
+  "$defs": {
+    "AssetFile": {
+      "type": "object",
+      "properties": {
+        "blake3": {
+          "type": "string"
+        },
+        "path": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "path",
+        "blake3"
+      ]
+    },
+    "AssetForm": {
+      "type": "string",
+      "enum": [
+        "solid",
+        "kit",
+        "blueprint",
+        "preset",
+        "connector"
+      ]
+    },
+    "AssetRole": {
+      "type": "string",
+      "enum": [
+        "material",
+        "template",
+        "generator",
+        "controller",
+        "tool"
+      ]
+    },
+    "Auth": {
+      "type": "object",
+      "properties": {
+        "env_map": {
+          "type": "object",
+          "additionalProperties": {
+            "type": "string"
+          },
+          "default": {}
+        },
+        "provider": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "provider"
+      ]
+    },
+    "Category": {
+      "type": "string",
+      "enum": [
+        "角色与物体",
+        "环境与材质",
+        "动作与表演",
+        "镜头与视觉",
+        "声音与文字",
+        "制作与工具"
+      ]
+    },
+    "Driver": {
+      "type": "string",
+      "enum": [
+        "uv_script",
+        "blender_python",
+        "node_script",
+        "binary"
+      ]
+    },
+    "Execution": {
+      "type": "object",
+      "properties": {
+        "driver": {
+          "$ref": "#/$defs/Driver"
+        },
+        "entry": {
+          "type": "string"
+        },
+        "timeout_sec": {
+          "type": [
+            "integer",
+            "null"
+          ],
+          "format": "uint32",
+          "minimum": 0
+        }
+      },
+      "required": [
+        "driver",
+        "entry"
+      ]
+    },
+    "HostSlot": {
+      "anyOf": [
+        {
+          "type": "string"
+        },
+        {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      ]
+    },
+    "Modality": {
+      "type": "string",
+      "enum": [
+        "3d",
+        "2d",
+        "audio",
+        "video",
+        "code",
+        "doc"
+      ]
+    },
+    "Parameter": {
+      "type": "object",
+      "properties": {
+        "default": true,
+        "max": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "min": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "step": {
+          "type": [
+            "number",
+            "null"
+          ],
+          "format": "double"
+        },
+        "type": {
+          "type": "string"
+        },
+        "unit": {
+          "type": [
+            "string",
+            "null"
+          ]
+        }
+      },
+      "required": [
+        "type",
+        "default"
+      ]
+    },
+    "Requirements": {
+      "type": "object",
+      "properties": {
+        "env_os": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        },
+        "runtimes": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "runtimes",
+        "env_os"
+      ]
+    },
+    "SpatialProfile": {
+      "type": "object",
+      "properties": {
+        "forward_axis": {
+          "type": "string"
+        },
+        "ground_offset": {
+          "type": "number",
+          "format": "double"
+        },
+        "host_slots": {
+          "type": [
+            "object",
+            "null"
+          ],
+          "additionalProperties": {
+            "$ref": "#/$defs/HostSlot"
+          }
+        },
+        "unit_scale": {
+          "type": "number",
+          "format": "double"
+        },
+        "up_axis": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "unit_scale",
+        "up_axis",
+        "forward_axis",
+        "ground_offset"
+      ]
+    }
+  }
+}

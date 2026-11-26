@@ -1,0 +1,46 @@
+# ZORNU
+
+ZORNU 是面向创作者与 Agent 的本地优先数字创作资产库与多项目阶段成果审阅工作台。ZORNU 提供自包含标准资产（含作为 `template` 提供的多资产工作流方案），并通过索引外部项目目录中的 `zornu.json` 提供阶段性成果看板、多模态精准批注与显式启动入口。
+
+当前仓库已完成 **Phase 0 工程脚手架与同源契约管线**，后续业务模块按开发计划拓扑推进。
+
+## 本地启动
+
+准备 Rustup（`rust-toolchain.toml` 锁定 Rust `1.93.1`、`clippy`、`rustfmt`）、Node.js 24、`pnpm@10.28.2` 与 `just`：
+
+```sh
+just setup
+just dev
+```
+
+Vite 开发工作台默认运行在 `http://127.0.0.1:4261`。运行 `just serve` 可构建前端并启动内嵌工作台（默认 `http://127.0.0.1:4260`），提供：
+- `GET /api/health`：服务状态与版本号
+- `GET /schemas/asset.schema.json`：标准资产包清单 JSON Schema
+- `GET /schemas/zornu.schema.json`：外部项目索引与阶段看板 `zornu.json` JSON Schema
+
+## 契约与质量门禁
+
+```sh
+just gen-types
+just check
+just test
+just release
+```
+
+- `just gen-types`：从 `crates/zornu-types` 单向导出 `schemas/asset.schema.json`、`schemas/zornu.schema.json` 与 `ui/src/types/generated/index.ts`。
+- `just check`：执行 Rust 格式、编译、严格反冗余 Clippy、契约零漂移检查及前端 TypeScript / ESLint 检查。
+- `just test`：对产品设计文档与工程架构文档中的 `asset.json` / `zornu.json` 实例及多模态批注锚点执行序列化往返验证，并运行生成目录写保护钩子回归（`.agents/hooks.json`）。
+- `just release`：通过全部检查与测试后构建单二进制发布程序 `target/release/zornu`（Windows 为 `zornu.exe`），并在独立临时目录完成冒烟验证。
+
+## 工作区结构
+
+| 目录 | 职责 |
+| --- | --- |
+| `crates/zornu-types` | 唯一契约源：五角色五形态资产清单、多项目阶段看板清单、多模态批注锚点与 Schema/TS 导出 |
+| `crates/zornu-core` | 领域与持久化层（Phase 1–2：SQLite + FTS5、资产包存储、物理复制对账、多项目监听、批注存储与系统密钥库） |
+| `crates/zornu-worker` | 隔离进程与启动监管层（Phase 2：连接器密钥隔离调用、项目显式入口启动、进程树清理与日志脱敏） |
+| `crates/zornu-server`、`crates/zornu-cli` | 本机 HTTP / Range 媒体流 / SSE / 9 工具双模 MCP 服务与 `zornu` 单文件命令行入口 |
+| `ui/` | React 19 + TypeScript 5.7 + Vite 6 + Tailwind CSS v4 桌面三栏工作台 |
+| `skills/`、`.agents/skills/` | 交付创作者的内置业务技能（`zornu-onboarder` / `zornu-producer`）与仓库工程研发流程 |
+
+完整设计见[产品设计文档](docs/zornu需求文档.md)、[工程架构与开发计划](docs/zornu开发文档.md)与[交互原型](docs/zornu原型设计.html)。仓库研发规范见 [AGENTS.md](AGENTS.md)。

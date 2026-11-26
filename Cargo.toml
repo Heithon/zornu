@@ -1,0 +1,45 @@
+[workspace]
+resolver = "3"
+members = [
+    "crates/zornu-types",
+    "crates/zornu-core",
+    "crates/zornu-worker",
+    "crates/zornu-server",
+    "crates/zornu-cli",
+]
+default-members = ["crates/zornu-cli"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[workspace.dependencies]
+anyhow = "1"
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+clap = { version = "4", features = ["derive"] }
+rust-embed = { version = "8", features = ["debug-embed", "mime-guess"] }
+schemars = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
+ts-rs = { version = "11", features = ["serde-json-impl"] }
+zornu-server = { path = "crates/zornu-server" }
+
+[workspace.lints.rust]
+dead_code = "deny"
+unreachable_patterns = "deny"
+
+[workspace.lints.clippy]
+unnecessary_wraps = "deny"
+cognitive_complexity = "deny"
+redundant_clone = "deny"
+needless_pass_by_value = "deny"
+manual_let_else = "deny"
+match_same_arms = "deny"
+
+[profile.release]
+lto = true
+codegen-units = 1
+strip = true
+opt-level = "s"

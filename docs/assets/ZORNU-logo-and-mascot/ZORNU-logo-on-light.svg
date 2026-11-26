@@ -1,0 +1,62 @@
+<?xml version='1.0' encoding='UTF-8'?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:inkscape="http://www.inkscape.org/namespaces/inkscape" width="683" height="125" viewBox="0 0 683 125" role="img" aria-labelledby="art-title art-desc"><title id="art-title">ZORNU · 头像与切角等宽字标</title><desc id="art-desc">透明底浅色界面横标。头像高 113，字母高 100，间距 40。</desc><defs>
+    <radialGradient id="face-paint" cx=".51" cy=".52" r=".77">
+      <stop offset="0" stop-color="#ea2630"/>
+      <stop offset=".76" stop-color="#e92630"/>
+      <stop offset="1" stop-color="#e8242e"/>
+    </radialGradient>
+    <radialGradient id="garnet-paint" cx=".48" cy=".56" r=".74">
+      <stop offset="0" stop-color="#a8081b"/>
+      <stop offset=".72" stop-color="#aa091c"/>
+      <stop offset="1" stop-color="#af0a20"/>
+    </radialGradient>
+    <radialGradient id="pupil-paint" cx=".51" cy=".44" r=".72">
+      <stop offset="0" stop-color="#73101a"/>
+      <stop offset=".74" stop-color="#74101a"/>
+      <stop offset="1" stop-color="#790f1b"/>
+    </radialGradient>
+    <radialGradient id="nose-paint" cx=".48" cy=".57" r=".66">
+      <stop offset="0" stop-color="#79101a"/>
+      <stop offset=".70" stop-color="#7c111b"/>
+      <stop offset="1" stop-color="#82121d"/>
+    </radialGradient>
+    <linearGradient id="blush-paint" x1="0" y1=".8" x2="1" y2=".2">
+      <stop offset="0" stop-color="#fdb4b2"/>
+      <stop offset=".7" stop-color="#ffb1b2"/>
+      <stop offset="1" stop-color="#feb6b5"/>
+    </linearGradient>
+  </defs>
+  <g transform="translate(4.0000 5.0000) scale(0.1778967) translate(-222.3 -113.1)"><g id="head" inkscape:groupmode="layer" inkscape:label="头部 / Head" data-pivot="550 738">
+      <g id="horns" inkscape:groupmode="layer" inkscape:label="双角 / Horns" data-pivot="586 316">
+        <g id="horn-left" inkscape:groupmode="layer" inkscape:label="左角 / Left horn" data-pivot="325 332">
+          <path id="horn-left-shape" d="M276.7 385.7 C272.93 381.94 268.4 378.96 264.48 375.29 C250.93 362.57 240.48 347.46 233.27 330.34 C226.07 313.28 222 294.34 222.51 275.78 C224.04 220 259.91 160.8 304.53 128.45 C312.71 122.52 328.22 111.1 338.74 113.75 C344.53 115.2 348.21 120.36 348.08 126.28 C347.96 131.79 344.59 137.19 342.92 142.37 C341.2 147.73 339.89 153.31 339.08 158.88 C332.59 204.07 359.94 241.94 403.7 252.5 C429 257 442 272 452 298 Q387 352 321 418 C301 409 287 398 276.7 385.7 Z" fill="url(#garnet-paint)"/>
+        </g>
+        <g id="horn-right" inkscape:groupmode="layer" inkscape:label="右角 / Right horn" data-pivot="837 332">
+          <path id="horn-right-shape" d="M773.65 255.9 C782.98 253.67 791.68 248.88 799.25 243.04 C824.76 223.35 838.17 191.02 833.81 159.11 C833.13 154.1 832.02 149.02 830.61 144.17 C828.79 137.94 824.23 131.45 824.74 124.83 C825.42 115.92 834.12 111.77 842.17 113.92 C859.07 118.42 882.94 138.96 894.94 151.62 C946.72 206.23 964.42 292.91 915.72 355.62 C909.28 363.91 901.82 371.31 893.53 377.75 C889.99 380.51 886.04 382.93 882.65 385.7 C867 399 844 412 821 418 Q778 357 731 297 Q741 267 773.65 255.9 Z" fill="url(#garnet-paint)"/>
+        </g>
+      </g>
+      <g id="face" inkscape:groupmode="layer" inkscape:label="脸部轮廓 / Face" data-pivot="550 738">
+        <path id="face-shape" d="M489.4 748.25 C469.42 747.09 449.17 748.46 429.13 748.01 C399.77 747.34 370.39 738.81 344.98 724.18 C296.97 696.54 264.66 647.07 258.39 592.05 C256.14 572.3 257.44 547.75 257.45 527.51 C257.46 501.08 255.8 473.04 259.24 446.89 C267.48 384.31 302.15 325.75 350.66 285.88 C384.04 258.45 425.09 239.62 468.12 234.32 C484.15 232.34 500.36 232.86 516.48 232.86 C536.02 232.86 555.56 232.85 575.1 232.86 C599.45 232.87 623.8 232.91 648.16 232.86 C671.37 232.82 694.67 231.91 717.59 236.26 C811.89 254.13 881.26 336.96 892.87 430.51 C895.03 447.91 894.5 465.62 894.45 483.12 C894.36 508.57 893.96 534.14 894.55 559.55 L894.55 559.55 C903.86 560.21 913.22 559.02 922.31 561.93 C941.84 568.17 955.25 585.34 957.68 605.56 C958.43 611.73 958.19 618.04 958.09 624.24 C957.86 637.55 956.36 650.83 953.05 663.74 C948.23 682.52 938.65 699.72 924.56 713.1 C883.38 752.24 819.52 747.98 766.97 748.05 C731.01 748.1 695.04 748.07 659.08 748.05 C640.96 748.05 622.84 747.97 604.72 748.03 C596.52 748.06 588.26 747.75 580.1 748.22 Z" fill="url(#face-paint)"/>
+      </g>
+      <g id="eyes" inkscape:groupmode="layer" inkscape:label="双眼 / Eyes" data-pivot="605 503">
+        <g id="eye-left" inkscape:groupmode="layer" inkscape:label="左眼 / Left eye" data-pivot="468.55 504.55">
+          <path id="sclera-left" d="M468.33 401.15 C490.77 401.35 511.98 409.1 529.18 423.53 C580.08 466.25 578.91 547.56 525.87 588.12 C510.17 600.13 490.73 607.54 470.86 607.92 C451.53 608.29 432.43 602.46 416.29 591.88 C402.08 582.57 390.61 569.26 382.78 554.23 C348.26 487.92 390.57 402.39 468.33 401.15 Z" fill="#fdf7ef"/>
+          <g id="pupil-left" inkscape:groupmode="layer" inkscape:label="左瞳 / Left pupil" data-pivot="489.3 501">
+            <path id="pupil-left-shape" d="M489.35 424.39 C497.4 425.19 503.26 428.17 506.74 435.85 C507.9 438.42 508.6 441.22 508.93 444.02 C509.44 448.19 509.32 452.52 509.5 456.73 C510.03 469.46 510.05 482.17 510.06 494.91 C510.08 510.75 510.16 526.58 509.5 542.42 C509.29 547.46 509.46 552.67 508.87 557.68 C508.57 560.19 507.91 562.71 506.93 565.04 C503.87 572.3 497.05 577.17 489.11 577.14 C481.08 577.11 474.44 572.3 471.36 564.97 C470.38 562.62 469.8 560.11 469.53 557.58 C468.95 552.27 469.09 546.81 468.89 541.48 C468.43 529.31 468.15 517.17 468.14 505 C468.13 491.13 468.25 477.29 468.8 463.43 C469.04 457.52 468.91 451.52 469.45 445.63 C469.73 442.55 470.31 439.41 471.54 436.57 C474.97 428.59 481 425.14 489.35 424.39 Z" fill="url(#pupil-paint)"/>
+          </g>
+        </g>
+        <g id="eye-right" inkscape:groupmode="layer" inkscape:label="右眼 / Right eye" data-pivot="735.55 504.15">
+          <path id="sclera-right" d="M735.48 403.69 C756.91 403.79 776.73 411.57 792.77 425.79 C838.71 466.49 838.79 542.12 792.48 582.6 C776.35 596.71 756.54 604.47 735.08 604.47 C714.5 604.48 694.61 596.85 679.06 583.39 C613.53 526.64 644.36 405.21 735.48 403.69 Z" fill="#fdf7ef"/>
+          <g id="pupil-right" inkscape:groupmode="layer" inkscape:label="右瞳 / Right pupil" data-pivot="744.5 501">
+            <path id="pupil-right-shape" d="M744.2 424.4 C752.18 425.12 758.19 428.04 761.79 435.63 C762.89 437.93 763.51 440.44 763.85 442.95 C764.48 447.67 764.42 452.61 764.6 457.36 C765.13 470.94 765.09 484.53 765.09 498.11 C765.08 510 765.05 521.88 764.85 533.76 C764.72 541.63 764.8 549.69 763.93 557.51 C763.65 560.04 763.08 562.55 762.12 564.91 C759.13 572.18 752.26 577.1 744.36 577.17 C736.37 577.23 729.58 572.47 726.48 565.18 C725.49 562.83 724.85 560.34 724.57 557.81 C723.94 552.23 724.07 546.46 723.93 540.84 C723.62 528.96 723.4 517.09 723.38 505.19 C723.36 491.32 723.37 477.47 723.87 463.6 C724.1 457.4 723.94 451.11 724.57 444.94 C724.89 441.85 725.56 438.76 726.82 435.92 C730.14 428.48 736.43 425.24 744.2 424.4 Z" fill="url(#pupil-paint)"/>
+          </g>
+        </g>
+      </g>
+      <g id="cheek" inkscape:groupmode="layer" inkscape:label="腮红 / Blush" data-pivot="373.5 632.3">
+        <path id="blush-shape" d="M372.34 602 C421.32 602.02 430.94 649.73 387.44 660.77 C377.96 663.17 367.45 663.03 358.04 660.42 C316.5 648.92 325.84 603.3 372.34 602 Z" fill="url(#blush-paint)"/>
+      </g>
+      <g id="nostril" inkscape:groupmode="layer" inkscape:label="鼻孔 / Nostril" data-pivot="902.5 629.3">
+        <path id="nostril-shape" d="M901.8 602.12 C905.28 602.4 908.41 602.92 911.42 604.88 C927.22 615.17 925.6 654.76 903.32 655.99 C879.35 657.3 877.72 614.38 894.61 604.35 C896.93 602.97 899.2 602.56 901.8 602.12 Z" fill="url(#nose-paint)"/>
+      </g>
+    </g>
+  </g><g transform="translate(174.985 16.000) scale(1.00000)"><g id="wordmark" inkscape:groupmode="layer" inkscape:label="ZORNU / 切角等宽"><path id="letter-z" d="M8 0 H87 V18 L29 81 H89 V92 L81 100 H0 V82 L58.5 19 H0 V8 Z" fill="#17181c" fill-rule="evenodd"/><path id="letter-o" d="M18 0 H68 L88 20 V80 L68 100 H18 L0 82 V18 Z M26 18 L19 25 V74 L27 82 H60 L69 73 V27 L60 18 Z" fill="#17181c" fill-rule="evenodd" transform="translate(104 0)"/><path id="letter-r" d="M0 0 H66 L86 19.5 V46.5 L70 62.5 H62.5 L90 100 H66 L40.5 64 H19 V100 H0 Z M19 18 V46.2 H58 L67 37.5 V26.6 L58.5 18 Z" fill="#17181c" fill-rule="evenodd" transform="translate(208 0)"/><path id="letter-n" d="M0 0 H19.5 L68.6 67 V0 H87.5 V100 H68 L19 33.4 V100 H0 Z" fill="#17181c" fill-rule="evenodd" transform="translate(312 0)"/><path id="letter-u" d="M0 0 H19 V72.7 L28 81.7 H59 L68.5 72.3 V0 H87.5 V80.3 L67.7 100 H19.7 L0 80.3 Z" fill="#17181c" fill-rule="evenodd" transform="translate(416 0)"/></g></g></svg>

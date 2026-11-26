@@ -1,0 +1,12 @@
+{
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "^(Write|Edit|MultiEdit|NotebookEdit|apply_patch|functions\\.apply_patch)$",
+        "hooks": [
+          { "type": "command", "command": "node scripts/guard-generated.mjs" }
+        ]
+      }
+    ]
+  }
+}

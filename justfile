@@ -1,0 +1,38 @@
+set windows-shell := ["cmd.exe", "/D", "/C"]
+
+default:
+    @just --list
+
+setup:
+    pnpm --dir ui install --frozen-lockfile
+
+gen-types:
+    cargo run --locked -q -p zornu-types --example export_contracts
+
+check:
+    cargo fmt --all -- --check
+    cargo check --locked --workspace --all-targets
+    cargo clippy --locked --workspace --all-targets -- -D warnings
+    cargo run --locked -q -p zornu-types --example export_contracts -- --check
+    pnpm --dir ui check
+
+test: test-redteam
+    cargo test --locked --workspace --all-targets
+
+test-redteam:
+    node --test scripts/generated-guard.test.mjs
+
+dev:
+    pnpm --dir ui dev
+
+build-ui:
+    pnpm --dir ui build
+
+serve: build-ui
+    cargo run --locked -p zornu-cli --features embed-ui -- serve
+
+build-single: build-ui
+    cargo build --locked -p zornu-cli --features embed-ui --release
+
+release: check test build-single
+    node --test scripts/single-binary.test.mjs

@@ -1,0 +1,8 @@
+/target/
+/ui/node_modules/
+/ui/dist/
+*.tsbuildinfo
+/.tmp/
+/.zornu/
+.DS_Store
+Thumbs.db

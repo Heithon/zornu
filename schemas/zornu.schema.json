@@ -1,0 +1,362 @@
+{
+  "$id": "https://zornu.local/schemas/zornu.schema.json",
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "ProjectManifest",
+  "description": "本地项目的索引信息、已复制资产记录、显式启动入口与阶段成果看板清单。",
+  "type": "object",
+  "properties": {
+    "$schema": {
+      "description": "编辑器使用的 JSON Schema 地址。",
+      "type": [
+        "string",
+        "null"
+      ]
+    },
+    "checkpoints": {
+      "description": "Agent 按阶段提交的多模态成果节点时间轴列表。",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/Checkpoint"
+      }
+    },
+    "entries": {
+      "description": "仅在人工点击时触发的外部工程打开或启动入口。",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ProjectEntry"
+      }
+    },
+    "name": {
+      "description": "项目在工作台中的显示名称。",
+      "type": "string"
+    },
+    "project_id": {
+      "description": "项目的稳定标识。",
+      "type": "string"
+    },
+    "project_type": {
+      "description": "视频、游戏或混合项目类型。",
+      "$ref": "#/$defs/ProjectType"
+    },
+    "summary": {
+      "description": "项目目标与当前内容的一句话摘要。",
+      "type": "string"
+    },
+    "used_assets": {
+      "description": "通过物理复制引入到项目自有目录中的资产记录。",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/UsedAsset"
+      }
+    }
+  },
+  "required": [
+    "project_id",
+    "name",
+    "project_type",
+    "summary"
+  ],
+  "$defs": {
+    "Checkpoint": {
+      "type": "object",
+      "properties": {
+        "code": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "created_at": {
+          "type": "string"
+        },
+        "id": {
+          "type": "string"
+        },
+        "items": {
+          "type": "array",
+          "items": {
+            "$ref": "#/$defs/DeliverableItem"
+          }
+        },
+        "starred": {
+          "type": "boolean",
+          "default": false
+        },
+        "summary": {
+          "type": "string"
+        },
+        "title": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "title",
+        "summary",
+        "created_at",
+        "items"
+      ]
+    },
+    "DeliverableItem": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "duration_sec": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "fps": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "video"
+            },
+            "path": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "title",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "height": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "image"
+            },
+            "path": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            },
+            "width": {
+              "type": [
+                "integer",
+                "null"
+              ],
+              "format": "uint32",
+              "minimum": 0
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "title",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "duration_sec": {
+              "type": [
+                "number",
+                "null"
+              ],
+              "format": "double"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "audio"
+            },
+            "path": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "title",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "3d"
+            },
+            "path": {
+              "type": "string"
+            },
+            "title": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "title",
+            "path"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "entry_id": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "link"
+            },
+            "title": {
+              "type": "string"
+            },
+            "url": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "title",
+            "url"
+          ]
+        }
+      ]
+    },
+    "ProjectEntry": {
+      "oneOf": [
+        {
+          "type": "object",
+          "properties": {
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "file"
+            },
+            "label": {
+              "type": "string"
+            },
+            "target": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "label",
+            "target"
+          ]
+        },
+        {
+          "type": "object",
+          "properties": {
+            "command": {
+              "type": "string"
+            },
+            "id": {
+              "type": "string"
+            },
+            "kind": {
+              "type": "string",
+              "const": "command"
+            },
+            "label": {
+              "type": "string"
+            },
+            "url": {
+              "type": [
+                "string",
+                "null"
+              ]
+            }
+          },
+          "required": [
+            "kind",
+            "id",
+            "label",
+            "command"
+          ]
+        }
+      ]
+    },
+    "ProjectType": {
+      "type": "string",
+      "enum": [
+        "video",
+        "game",
+        "hybrid"
+      ]
+    },
+    "UsedAsset": {
+      "type": "object",
+      "properties": {
+        "copied_to": {
+          "type": "string"
+        },
+        "note": {
+          "type": [
+            "string",
+            "null"
+          ]
+        },
+        "source_hash": {
+          "type": "string"
+        },
+        "uid": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "uid",
+        "copied_to",
+        "source_hash"
+      ]
+    }
+  }
+}

@@ -1,0 +1,22 @@
+[package]
+name = "zornu-cli"
+version.workspace = true
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "zornu"
+path = "src/main.rs"
+
+[features]
+embed-ui = ["zornu-server/embed-ui"]
+
+[dependencies]
+anyhow.workspace = true
+axum.workspace = true
+clap.workspace = true
+tokio.workspace = true
+zornu-server.workspace = true
+
+[lints]
+workspace = true
