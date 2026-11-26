@@ -16,19 +16,19 @@ check:
     cargo run --locked -q -p zornu-types --example export_contracts -- --check
     pnpm --dir ui check
 
-test: _generated-guard
+test: _node-tests
     cargo test --locked --workspace --all-targets
 
-_generated-guard:
-    node --test scripts/generated-guard.test.mjs
+_node-tests:
+    node --test scripts/generated-guard.test.mjs scripts/credential-form.test.mjs
 
-test-redteam: _generated-guard
+test-redteam: _node-tests
     cargo test --locked -p zornu-core --test asset_store store_rejects_
     cargo test --locked -p zornu-core --test checkout
     cargo test --locked -p zornu-core --test project_index
     cargo test --locked -p zornu-core --test project_index three_project_wal_torture -- --ignored --exact --nocapture
-    cargo test --locked -p zornu-core --lib vault::tests
-    cargo test --locked -p zornu-worker --test isolation
+    cargo test --locked -p zornu-core --lib
+    cargo test --locked -p zornu-worker --lib --test isolation --test connector_output
     cargo test --locked -p zornu-server --lib
 
 bench-search:

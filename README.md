@@ -48,14 +48,14 @@ zornu push ./film --title "第一镜" --summary "初版构图" --items @items.js
 zornu feedback ./film
 ```
 
-`items.json` 是交付物数组，例如 `[{"kind":"image","id":"frame","title":"关键帧","path":"renders/frame.png"}]`。Agent 通过 `tools/list` 读取九项工具的参数 Schema。凭据定义与录入归属 `zornu_connector_call` 的 `cred_define` 和 `cred_prompt` 动作。用户在本机页面填写密钥，有效期五分钟。未启动工作台时，该操作打开临时回环填写页。
+`items.json` 是交付物数组，例如 `[{"kind":"image","id":"frame","title":"关键帧","path":"renders/frame.png"}]`。Agent 通过 `tools/list` 读取九项工具的参数 Schema。凭据由 `zornu_connector_call` 的 `cred_define` 定义，由 `cred_prompt` 发起录入。填写链接五分钟内有效，工作台关闭时会打开临时回环页。输入密钥前，页面会显示验证请求的接收主机、完整地址和发送字段。未配置验证时，页面会说明凭据仅保存到本机系统密钥库。
 
 ### 阶段成果、批注与执行
 
 - 订阅 `GET /api/events` 接收 `checkpoint_pushed`、`project_updated`、`feedback_changed` 和 `project_index_error`。每条项目事件均带 `type`。读取历史节点时，只有与当前未读 ID 匹配的确认操作才会清除未读标记。
 - `POST /api/projects/{id}/checkpoints/{cp}/feedback` 接收 multipart 字段 `item_id`、`anchor_json`、`note` 和成对可选的 `raw.png`、`marked.png`。返回的批注包含序号、锚点、项目相对路径及可供本机 Agent 打开的绝对路径。`mark_resolved` 作用于请求指定的项目及可选阶段。
-- `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range。项目清单的 `command` 项由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1`。
-- 连接器从标准输入读取参数 JSON，通过 `auth.env_map` 指定的 `ZORNU_CRED_*` 变量使用密钥，将产物写入 `ZORNU_OUTPUT_PATH`。运行成功后 ZORNU 将产物发布至调用方指定的项目相对路径。
+- `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range。项目清单的 `file` 入口可打开普通文档和素材。要运行程序或脚本，请声明 `command` 入口，由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1`。
+- 连接器从标准输入读取参数 JSON，通过 `auth.env_map` 指定的 `ZORNU_CRED_*` 变量使用密钥，将产物写入 `ZORNU_OUTPUT_PATH`。ZORNU 在项目目标目录中通过无覆盖重命名发布产物。项目根的 `.zornu`、`zornu.json` 及任意层级的 `.git` 均受保护。
 - `zornu update --check` 比较版本，`zornu update` 校验发布包的 SHA-256 后应用升级。在 `ZORNU_HOME/config.toml` 中设置 `check_updates = false` 可关闭启动时的后台检查。正常检查结果缓存 12 小时。通过工作台成功升级后，服务会持续报告「已更新待重启」，重启后显示实际运行的新版本。
 
 ## 契约与质量门禁

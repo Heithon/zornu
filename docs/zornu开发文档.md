@@ -350,7 +350,7 @@ CREATE TABLE IF NOT EXISTS credential_providers (
    * 将 `rel` 解析为 `SafeRelPath`，拼接 `workspace_dir` 后调用 `dunce::canonicalize` 获取真实磁盘路径 `real_target`；
    * **硬围栏断言**：`real_target.starts_with(&real_workspace_dir)` 为假时立即返回 `403 Forbidden`，彻底封堵项目内符号链接指向宿主机敏感文件的越界读取；
    * 解析请求头 `Range: bytes=start-end`，通过 `tokio::fs::File` + `AsyncSeekExt` 返回 `206 Partial Content` 流，确保视频逐帧步进零缓冲卡顿。
-3. **外部项目 `entries` 受控启动**：`POST /api/projects/{id}/entries/{entry_id}/launch` 强制校验请求来自本机回环且携带前端交互头 `X-Zornu-UI: 1`（**严禁暴露给 MCP**）。对 `command` 类入口通过 `zornu-worker::supervisor` 在 `workspace_dir` 下拉起进程组并记录活跃句柄，支持工作台顶栏一键终止整棵开发服进程树。
+3. **外部项目 `entries` 受控启动**：`POST /api/projects/{id}/entries/{entry_id}/launch` 强制校验请求来自本机回环且携带前端交互头 `X-Zornu-UI: 1`（**严禁暴露给 MCP**）。`file` 只打开项目内的普通文档或素材，启动前检查声明路径、实际目标和文件头，拒绝已知程序、脚本、快捷方式及应用包。对 `command` 类入口通过 `zornu-worker::supervisor` 在 `workspace_dir` 下拉起进程组并记录活跃句柄，支持工作台顶栏一键终止整棵开发服进程树。
 
 ### 5.3 多模态批注与双图合成落盘流水线（`zornu-core::feedback`）
 
@@ -359,8 +359,8 @@ CREATE TABLE IF NOT EXISTS credential_providers (
 
 ### 5.4 API 密钥隔离存储与进程树监管器（`vault` + `supervisor` + `scrubber`）
 
-1. **本地密钥录入链路**。Agent 调用 `zornu_connector_call(action="cred_prompt")` 生成五分钟有效的一次性 `nonce`。在线工作台通过 SSE 显示录入窗口，未打开网页时自动唤起本机填写页，无活跃服务时启动临时回环页。用户填写的密钥保存在操作系统 `keyring::Entry`，内存使用 `Zeroize` 清零。配置握手并验证通过后向 Agent 返回 `{"status":"verified"}`，仅登记字段并完成录入时返回 `{"status":"configured"}`。
-2. **连接器隔离调用与日志脱敏**：Agent 调用云端 `connector` 资产时，`Command::env_clear()` 清空环境后仅放行基础系统白名单变量并注入 `ZORNU_CRED_*`；子进程绑定 Windows `JobObject` (`KILL_ON_JOB_CLOSE`) 或 Unix `PGID`；`stdout/stderr` 经 `aho-corasick` 自动机跨分片实时替换敏感串为 `[REDACTED]`，最终媒体文件直接写入目标项目指定路径。
+1. **本地密钥录入链路**。Agent 调用 `zornu_connector_call(action="cred_prompt")` 生成五分钟有效的一次性 `nonce`。在线工作台通过 SSE 显示录入窗口，未打开网页时自动唤起本机填写页，无活跃服务时启动临时回环页。两种填写页在输入前均展示本次验证的接收主机、完整请求地址、发送字段及请求头，未配置验证时说明只在本机保存。用户填写的密钥保存在操作系统 `keyring::Entry`，内存使用 `Zeroize` 清零。配置握手并验证通过后向 Agent 返回 `{"status":"verified"}`，仅登记字段并完成录入时返回 `{"status":"configured"}`。
+2. **连接器隔离调用与日志脱敏**。Agent 调用云端 `connector` 资产时，`Command::env_clear()` 清空环境后仅放行基础系统白名单变量并注入 `ZORNU_CRED_*`。子进程绑定 Windows `JobObject`（`KILL_ON_JOB_CLOSE`）或 Unix `PGID`。`stdout/stderr` 经 `aho-corasick` 跨分片替换敏感串为 `[REDACTED]`。产物与资产复制共用项目写入保护，排除任意层级的 `.git`、根级 `.zornu`、`zornu.json` 及资产库。在目标目录写完临时文件后以无覆盖重命名发布，已有目标保留原内容。
 
 ### 5.5 双通道精简接口矩阵（REST/SSE + 9 个 MCP Server 工具）
 
@@ -531,7 +531,7 @@ MCP Server 通过 `zornu mcp`（stdio）与 `http://127.0.0.1:<port>/mcp` 提供
   * **核心内容**：实现 `releases/latest` 异步静默探测、$12\text{ 小时}$ 本地缓存与 `config.toml` 开关；实现目标三元组资产匹配、`SHA256SUMS.txt` 强校验与 `self-replace` 运行中二进制原地替换；暴露 CLI `zornu update [--check]` 与本机工作台 `GET /api/update`、`POST /api/update/apply`（校验 `X-Zornu-UI: 1`）。
   * **闭环验证**：使用本地 Mock Release 服务验证离线零阻塞、篡改哈希包被拦截，以及运行态二进制成功完成原地替换升级。
 
-#### Phase 2 本机验收记录（2026-11-27）
+#### Phase 2 首次本机验收记录（`e685c71`，2026-11-27）
 
 Windows x64，系统 Build 26200，Rust 1.93.1，目标 `x86_64-pc-windows-gnu`。`just check`、`just test`、`just test-redteam`、`just release` 和 `just bench-search` 全部通过。下表记录本机单次实测值。
 
@@ -544,6 +544,12 @@ Windows x64，系统 Build 26200，Rust 1.93.1，目标 `x86_64-pc-windows-gnu`�
 | 万条资产混合检索 | 五组查询各热查 100 次，最慢一次 1.185 ms，限额 5 ms |
 
 真实进程测试覆盖独立 CLI 和 stdio、在线 HTTP MCP 与 SSE、双图批注往返，以及工作台被强制结束后同一 stdio 会话继续读写。临时本机凭据页已验证提交与过期关闭，系统密钥库测试使用唯一临时条目并在退出时清理。Windows 临时运行程序成功完成原地升级并执行新程序。四组发布包名和两种归档格式均经过参数化测试。macOS 两种架构与 Linux x86_64 的原生执行留待相应 CI 运行器验收。
+
+#### 审阅修复复验（2026-11-27）
+
+本轮 Windows x64 发布程序为 7,930,880 字节，限额为 15,000,000 字节。万条资产的五组检索中，最慢一次为 1.0151 ms，限额为 5 ms。C、D 盘均为 NTFS。连接器在 NTFS 上实测了正常发布、保留路径拒绝（含 4 个实际短文件名）、已有文件保留、并发写入同名目标及失败清理。针对 exFAT，代码检查确认临时文件建在目标目录，最终发布复用无覆盖重命名，全程无需硬链接。本机未挂载 exFAT 实盘，尚无该文件系统的实测结果。
+
+凭据页在 320 像素宽的 Chrome 窗口内完整换行显示 1,092 个字符的验证地址，回环握手核对了实际接收的路径、查询及凭据字段。文件入口使用无执行内容的样本和真实 Windows 目录联接验证拒绝分支。更新器在临时程序上实际替换可执行文件，验证成功后重复查询和提交都保留待重启状态，校验失败后仍可重试。
 
 ---
 
