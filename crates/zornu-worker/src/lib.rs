@@ -21,6 +21,8 @@ pub enum WorkerError {
     Parameters,
     #[error("目标必须位于已注册项目内")]
     Workspace,
+    #[error("文件入口仅可打开普通文档或素材，执行程序或脚本请声明为明文 command 入口")]
+    FileEntry,
     #[error("进程已取消或超时")]
     Cancelled,
     #[error("连接器运行失败 ({status})：{stderr}")]
