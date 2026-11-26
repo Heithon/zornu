@@ -1,9 +1,8 @@
 //! 连接器通过 stdin 接收 JSON 参数，向 ZORNU_OUTPUT_PATH 写入约定的产物。
 use std::{
     collections::BTreeMap,
-    fs,
     io::{self, Seek},
-    path::{Path, PathBuf},
+    path::Path,
     sync::{
         Arc,
         atomic::{AtomicBool, Ordering},
@@ -11,13 +10,14 @@ use std::{
     time::Duration,
 };
 
-use cap_fs_ext::{DirExt, FollowSymlinks, OpenOptionsFollowExt};
+use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::{
     ambient_authority,
     fs::{Dir, OpenOptions},
 };
 use serde_json::Value;
 use zeroize::Zeroizing;
+use zornu_core::{project_files::ProjectOutput, store::StoreError};
 use zornu_types::{AssetForm, AssetManifest, ConnectorReceipt, SafeRelPath};
 
 use crate::{Result, WorkerError, runtime, scrubber::Scrubber, supervisor::collect};
@@ -30,6 +30,20 @@ impl Drop for Cancel {
 }
 
 pub async fn call(
+    package: &Path,
+    asset: &AssetManifest,
+    workspace: &Path,
+    params: BTreeMap<String, Value>,
+    output: &SafeRelPath,
+    secrets: BTreeMap<String, Zeroizing<String>>,
+) -> Result<ConnectorReceipt> {
+    let home = zornu_core::db::data_home().map_err(io::Error::other)?;
+    call_in(&home, package, asset, workspace, params, output, secrets).await
+}
+
+/// 调用连接器，并保护当前工作台使用的资产库目录。
+pub async fn call_in(
+    home: &Path,
     package: &Path,
     asset: &AssetManifest,
     workspace: &Path,
@@ -53,14 +67,19 @@ pub async fn call(
         .map(|secs| Duration::from_secs(secs.into()));
     let output = output.clone();
     let workspace = workspace.to_owned();
+    let home = home.to_owned();
     let stop = Arc::new(AtomicBool::new(false));
     let _on_drop = Cancel(Arc::clone(&stop));
     tokio::task::spawn_blocking(move || {
-        let dest = Destination::open(&workspace, &output)?;
+        let dest = ProjectOutput::open(&workspace, &home, &output).map_err(|e| match e {
+            StoreError::UnsafePath => WorkerError::Workspace,
+            StoreError::Io(io) => WorkerError::Io(io),
+            other => WorkerError::Io(io::Error::other(other)),
+        })?;
         let stage = tempfile::Builder::new()
             .prefix("zornu-connector-")
             .tempdir()?;
-        let filename = stage.path().join(&dest.name);
+        let filename = stage.path().join(dest.name());
         let scrubber = Arc::new(Scrubber::new(secrets.values().map(|s| s.as_str()))?);
         let mut shell = shell;
         runtime::clean_env(&mut shell);
@@ -74,7 +93,7 @@ pub async fn call(
         drop(secrets);
         let staged = Dir::open_ambient_dir(stage.path(), ambient_authority())?;
         let file = staged.open_with(
-            &dest.name,
+            dest.name(),
             OpenOptions::new().read(true).follow(FollowSymlinks::No),
         )?;
         if !file.metadata()?.is_file() {
@@ -88,7 +107,7 @@ pub async fn call(
         if stop.load(Ordering::Acquire) {
             return Err(WorkerError::Cancelled);
         }
-        dest.publish(&mut file, stage.path())?;
+        dest.publish(&mut file)?;
         Ok(ConnectorReceipt {
             output,
             stdout,
@@ -97,53 +116,4 @@ pub async fn call(
     })
     .await
     .map_err(io::Error::other)?
-}
-
-struct Destination {
-    parent: Dir,
-    name: PathBuf,
-}
-impl Destination {
-    fn open(workspace: &Path, output: &SafeRelPath) -> Result<Self> {
-        if output.as_str().ends_with('/') {
-            return Err(WorkerError::Workspace);
-        }
-        let path = Path::new(output.as_str());
-        let name = PathBuf::from(path.file_name().ok_or(WorkerError::Workspace)?);
-        let mut parent =
-            Dir::open_ambient_dir(dunce::canonicalize(workspace)?, ambient_authority())?;
-        for segment in path.parent().ok_or(WorkerError::Workspace)?.components() {
-            let part = segment.as_os_str();
-            match parent.create_dir(part) {
-                Err(err) if err.kind() != io::ErrorKind::AlreadyExists => return Err(err.into()),
-                _ => {}
-            }
-            #[cfg(windows)]
-            if cap_std::fs::MetadataExt::file_attributes(&parent.symlink_metadata(part)?) & 0x400
-                != 0
-            {
-                return Err(WorkerError::Workspace);
-            }
-            parent = parent.open_dir_nofollow(part)?;
-        }
-        Ok(Self { parent, name })
-    }
-
-    fn publish(&self, source: &mut fs::File, stage: &Path) -> Result<()> {
-        // 使用同一目标目录句柄完成无覆盖发布，阻断父目录换链。
-        let temp = stage.file_name().expect("tempdir has a name");
-        let mut out = self
-            .parent
-            .open_with(temp, OpenOptions::new().write(true).create_new(true))?;
-        let result = (|| -> io::Result<()> {
-            io::copy(source, &mut out)?;
-            out.sync_all()?;
-            drop(out);
-            self.parent.hard_link(temp, &self.parent, &self.name)
-        })();
-        let cleanup = self.parent.remove_file(temp);
-        result?;
-        cleanup?;
-        Ok(())
-    }
 }

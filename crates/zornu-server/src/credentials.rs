@@ -144,7 +144,8 @@ impl AppState {
                     Ok((asset, secrets))
                 })
                 .await??;
-                let receipt = zornu_worker::sandbox::call(
+                let receipt = zornu_worker::sandbox::call_in(
+                    self.home(),
                     &package,
                     &asset,
                     Path::new(&workspace),

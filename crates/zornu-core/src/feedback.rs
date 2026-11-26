@@ -9,8 +9,9 @@ use zornu_types::{
 };
 
 use crate::{
-    checkout::project::{Workspace, create, make_dir},
+    checkout::project::{Workspace, create},
     indexer::{new_id, record},
+    project_files::{make_dir, rename_new},
     store::{AssetStore, Result, StoreError, scan},
     tree,
 };
@@ -73,7 +74,7 @@ impl Images {
         create(&self.dir, &tmp, data)?;
         // The journal commits before publishing either file. A reader sees a note only
         // when both renames and the SQLite insert have succeeded.
-        super::checkout::project::rename_new(&self.dir, &tmp, &self.dir, &dest)?;
+        rename_new(&self.dir, &tmp, &self.dir, &dest)?;
         Ok(())
     }
 

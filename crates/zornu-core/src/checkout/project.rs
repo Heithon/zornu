@@ -15,14 +15,12 @@ use zornu_types::{
 };
 
 use crate::{
+    project_files::{self, CONTROL, MANIFEST, make_dir, rename_new},
     store::{Result, StoreError, scan},
     tree,
 };
 
-const MANIFEST: &str = "zornu.json";
-const CONTROL: &str = ".zornu";
 mod publish;
-pub(crate) use publish::rename_new;
 
 fn target_key(path: &SafeRelPath) -> String {
     format!("{}/", path.as_str().trim_end_matches('/').to_lowercase())
@@ -207,15 +205,6 @@ fn exists(dir: &Dir, name: &str) -> Result<bool> {
     }
 }
 
-pub(crate) fn make_dir(parent: &Dir, name: &str) -> Result<Dir> {
-    match parent.create_dir(name) {
-        Ok(()) => {}
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {}
-        Err(e) => return Err(e.into()),
-    }
-    tree::child_dir(parent, name)
-}
-
 pub(crate) fn create(dir: &Dir, name: &str, data: &[u8]) -> Result<()> {
     let mut file = dir.open_with(name, OpenOptions::new().write(true).create_new(true))?;
     file.write_all(data)?;
@@ -307,7 +296,7 @@ impl Workspace {
             scan::check(&data)?;
             let tmp = format!("init-{}.tmp", manifest.project_id);
             create(&work.control, &tmp, &data)?;
-            match publish::rename_new(&work.control, &tmp, &work.dir, MANIFEST) {
+            match rename_new(&work.control, &tmp, &work.dir, MANIFEST) {
                 Ok(()) => {}
                 Err(e) => {
                     work.control.remove_file(&tmp)?;
@@ -399,48 +388,12 @@ impl Workspace {
     }
 
     pub fn check_path(&self, dest: &SafeRelPath) -> Result<()> {
-        let name = dest.as_str().trim_end_matches('/');
-        let first = name.split('/').next().expect("safe path has a component");
-        if first.eq_ignore_ascii_case(CONTROL)
-            || first.eq_ignore_ascii_case(MANIFEST)
-            || name.split('/').any(|p| p.eq_ignore_ascii_case(".git"))
-        {
-            return Err(StoreError::UnsafePath);
-        }
-        // The selected directory may be new. Resolve its deepest existing ancestor so
-        // filesystem aliases (including NTFS casing) still identify an embedded library.
-        if tree::within(&self.library, &self.path)? {
-            let lib = fs::canonicalize(&self.library)?;
-            let path = self.path.join(name);
-            for ancestor in path.ancestors() {
-                match fs::canonicalize(ancestor) {
-                    Ok(real) => {
-                        if real.starts_with(&lib) || (ancestor == path && lib.starts_with(real)) {
-                            return Err(StoreError::UnsafePath);
-                        }
-                        break;
-                    }
-                    Err(e) if e.kind() == io::ErrorKind::NotFound => {}
-                    Err(e) => return Err(e.into()),
-                }
-            }
-        }
-        Ok(())
+        project_files::check_write_path(&self.path, &self.library, dest)
     }
 
     fn parent<'a>(&self, dest: &'a SafeRelPath, create: bool) -> Result<(Dir, &'a str)> {
         self.check_path(dest)?;
-        let mut parts = dest.as_str().trim_end_matches('/').split('/');
-        let name = parts.next_back().expect("safe path has a component");
-        let mut parent = self.dir.try_clone()?;
-        for part in parts {
-            parent = if create {
-                make_dir(&parent, part)?
-            } else {
-                tree::child_dir(&parent, part)?
-            };
-        }
-        Ok((parent, name))
+        project_files::parent(&self.dir, dest, create)
     }
 
     pub fn copy_dir(&self, dest: &SafeRelPath) -> Result<Option<Dir>> {

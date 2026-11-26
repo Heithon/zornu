@@ -4,6 +4,7 @@ pub mod checkout;
 pub mod db;
 pub mod feedback;
 pub mod indexer;
+pub mod project_files;
 pub mod store;
 mod tree;
 pub mod updater;
