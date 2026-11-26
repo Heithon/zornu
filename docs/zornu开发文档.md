@@ -25,7 +25,7 @@
 
 ### 1.2 核心技术栈锁定清单
 
-* **后端与命令行内核**：Rust Edition 2024（`tokio` 异步运行时、`axum` 0.8 Web/SSE/Range 框架、`rusqlite` `bundled`、`clap` v4、`blake3`、`reflink-copy` 写时复制拷贝、`dunce` 跨平台路径规范化、`keyring` 系统密钥库、`notify` + `notify-debouncer-mini` 多项目监听、`aho-corasick` 流式脱敏、`zeroize` 敏感内存清零）
+* **后端与命令行内核**：Rust Edition 2024（`tokio` 异步运行时、`axum` 0.8 Web/SSE/Range 框架、`rusqlite` `bundled`、`clap` v4、`blake3`、`reflink-copy` 写时复制拷贝、`dunce` 跨平台路径规范化、`keyring` 系统密钥库、`notify` + `notify-debouncer-mini` 多项目监听、`aho-corasick` 流式脱敏、`zeroize` 敏感内存清零、`reqwest` `rustls-tls` + `sha2` + `semver` + `self-replace` GitHub Release 检测与单二进制原地自更新）
 * **前后端契约同源**：`serde` + `schemars`（生成 `asset.schema.json` 与 `zornu.schema.json`）+ `ts-rs`（编译期自动导出前端 TypeScript 严格类型定义）
 * **前端工作台底座**：React 19 + TypeScript 5.7 + Vite 6 + Tailwind CSS v4 + `lucide-react`（唯一线性图标源）+ `@tanstack/react-query` v5 + `zustand`（批注画板局部交互状态）
 * **多模态看板与精准批注组件栈**：
@@ -43,6 +43,7 @@
 | **2. 画面涂鸦批注与合成图生成** | A. 引入 `tldraw` / `fabric.js` 重型画板库<br>B. 后端 Rust 集成 `skia` / `imageproc` + 中文字体渲染合成图<br>C. **前端归一化 SVG 矢量层 + `OffscreenCanvas` 导出双图 PNG POST 落盘** | **选 C**：方案 A 引入上兆冗余白板依赖且破坏极简 UI；方案 B 需在二进制内嵌中文字体与光栅库（膨胀 $>10\text{ MB}$，突破单文件体积红线）。方案 C 零外部依赖、支持任意缩放二次编辑，且直接利用浏览器 GPU 抗锯齿与系统字体一键导出「原帧 + 带红框 `#N` 标号合成图」交由后端原子写入 `.zornu/feedback/`。 |
 | **3. 高面数 3D 表面部件坐标拾取** | A. Three.js 原生遍历三角面 `Raycaster`<br>B. **集成 `three-mesh-bvh` 构建 BVH 空间加速树** | **选 B**：角色与街景 `.glb` 常达数十万面，原生暴力求交在点击与悬停预览时会出现百毫秒卡顿；`three-mesh-bvh` 仅约 `25 KB`，可将表面求交压缩至 $< 0.2\text{ ms}$，精准返回 `Mesh` 名称、局部 `(x, y, z)` 与表面法线。 |
 | **4. 外部项目跨盘媒体文件加载** | A. 通用任意路径文件读取 `/api/file?path=...`<br>B. **项目作用域路由 `/api/projects/{id}/files/{*rel}` + `dunce::canonicalize` 前缀围栏 + HTTP `Range`** | **选 B**：方案 A 存在任意本地敏感文件读取漏洞；方案 B 严格限制在用户已注册的项目目录内，通过规范化真实物理路径阻断项目内恶意符号链接越界，并借由 `206 Partial Content` 保障百兆未压缩直出视频毫秒级逐帧拖动。 |
+| **5. 版本检测与单文件自更新** | A. `cargo-dist` + `axoupdater` 安装收据模式<br>B. **GitHub Releases API + `SHA256SUMS.txt` 校验 + `self-replace` 原地替换** | **选 B**：方案 A 依赖安装脚本写入本地收据，用户直接下载绿色单文件放置时无法自更新，且对 `pnpm build` + `rust-embed` 流程侵入较重；方案 B 直接拉取 `.github/workflows/release.yml` 产出的平台包并强制核对 SHA-256，借由 `self-replace` 重命名移走运行态旧句柄（兼容 Windows 文件锁），支持任意位置绿色单文件一键升级且几乎零体积开销。 |
 
 ---
 
@@ -60,6 +61,7 @@ zornu/
 │       ├── git-workflow/          # 分支切分、原子提交门禁与里程碑版本管理 SOP
 │       ├── platform-sandbox-verify/# 项目路径围栏、物理复制对账、子进程树清理与密钥脱敏红队验证 SOP
 │       └── seed-asset-packaging/  # 隔离 ZORNU_HOME 封装种子资产、工作流模板与双项目冒烟验证 SOP
+├── .github/workflows/             # check.yml 全栈门禁与 release.yml (v* 标签自动构建四平台包 + SHA256SUMS + GitHub Release)
 ├── Cargo.toml                     # Rust Workspace 根配置 (含严格反冗余 workspace.lints)
 ├── justfile                       # 统一原子开发与门禁指令 (just check / gen-types / dev / test-redteam / release)
 ├── docs/                          # 产品设计文档、本工程架构文档与高保真交互原型
@@ -74,7 +76,8 @@ zornu/
 │   │   ├── checkout.rs            # 资产物理复制 (reflink 优先)、zornu.json 登记与 working_hash 本地修改检测
 │   │   ├── indexer.rs             # 多项目目录注册、notify 防抖监听 zornu.json 与未读阶段节点状态同步
 │   │   ├── feedback.rs            # 多模态批注 CRUD、双图 PNG (.zornu/feedback/) 原子落盘与结构化反馈拼装
-│   │   └── vault.rs               # OS Keyring 密钥存取、连接性校验与本地录入一次性 nonce 管理
+│   │   ├── vault.rs               # OS Keyring 密钥存取、连接性校验与本地录入一次性 nonce 管理
+│   │   └── updater.rs             # GitHub Releases 静默检查、12h 缓存、SHA-256 校验与 self-replace 原地自更新
 │   ├── zornu-worker/              # 隔离进程与外部启动监管层：
 │   │   ├── runtime.rs             # 外部运行时探测 (uv / blender / ffmpeg / node) 与命令拼装
 │   │   ├── sandbox.rs             # 连接器 (connector) 隔离环境调用、内存密钥注入与结果写入
@@ -324,7 +327,7 @@ CREATE TABLE IF NOT EXISTS credential_providers (
 
 ---
 
-## 5. 五大底层核心子系统实现细则
+## 5. 六大底层核心子系统实现细则
 
 ### 5.1 资产物理复制、CoW 克隆与本地修改检测（`zornu-core::checkout`）
 
@@ -366,6 +369,11 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 | `zornu_project_pull_feedback` | `zornu feedback` | `project_dir, checkpoint_id?, mark_resolved?` | 拉取用户在阶段看板标注的全部多模态精准反馈（含双图本地路径、帧号、坐标、Mesh 名） |
 | `zornu_connector_call` | `zornu call / cred` | `action="call"\|"cred_define"\|"cred_prompt", ...` | 供 Agent 隔离注入系统密钥调用云端 `connector` 输出媒体至项目目录，或唤起本机密钥录入 |
 
+### 5.6 版本静默检测与单二进制原地自更新（`zornu-core::updater`）
+
+1. **异步非阻塞版本探测**：服务启动或执行 `zornu update --check` 时，后台异步请求 `GET https://api.github.com/repos/Heithon/zornu/releases/latest`，使用 `semver` 比对 `tag_name` 与当前 `CARGO_PKG_VERSION`。结果写入 `~/.zornu/update_cache.json` 缓存 $12\text{ 小时}$ 避免触发 GitHub API 速率限制；离线、内网或超时均静默跳过（零阻塞启动），并支持在 `config.toml` 中配置 `check_updates = false` 关闭自动检查。
+2. **完整性校验与跨平台运行态替换**：触发更新（CLI `zornu update` 或本机 UI `POST /api/update/apply` 携带 `X-Zornu-UI: 1`）时，按编译期目标三元组（`x86_64-pc-windows-msvc` / `aarch64-apple-darwin` / `x86_64-apple-darwin` / `x86_64-unknown-linux-gnu`）拉取对应压缩包与 `SHA256SUMS.txt`；在临时目录完成 `sha2` 摘要强校验与解压后，调用 `self_replace::self_replace` 将当前运行中的可执行文件安全移走并写入新二进制（兼容 Windows 对运行中 `zornu.exe` 的文件锁）。
+
 ---
 
 ## 6. 前端工作台 UI/UX 规范（Architectural Studio · 黑白基调 + 雅致绛红）
@@ -392,7 +400,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 
 ### 6.3 全宽三栏空间与组件清单
 
-1. **左导航轨（`Sidebar`，`208px` 宽）**：品牌横标与明暗切换 $\rightarrow$ `资产库` 与本地多项目索引列表（未读新阶段节点亮起绛红呼吸点，支持 `+` 索引新目录）$\rightarrow$ 五角色快捷过滤 $\rightarrow$ 底部常驻 `API 密钥` 与 `MCP 服务已连接` 状态栏。
+1. **左导航轨（`Sidebar`，`208px` 宽）**：品牌横标与明暗切换 $\rightarrow$ `资产库` 与本地多项目索引列表（未读新阶段节点亮起绛红呼吸点，支持 `+` 索引新目录）$\rightarrow$ 五角色快捷过滤 $\rightarrow$ 底部常驻 `API 密钥`、`MCP 服务已连接` 状态栏与版本号（检测到 GitHub Release 新版本时浮现轻量 `可更新` 按钮）。
 2. **中全宽主舞台（`CenterStage`）**：
    * **`资产库`**：吸顶搜索框 + 纯色扁平 `+ 导入` + 9 维级联组合筛选栏 + 5 档密度滑杆与 `网格 / 高密列表` 切换。
    * **`项目阶段成果看板`**：顶栏常驻项目 `entries` 显式启动按钮（明文提示命令行）与非打断新节点到达胶囊；**上半区为单节点多模态交付物看板网格**（关键帧截图、Demo Link、音频、3D、视频小卡），**下半区为大画幅主预览与多模态精准批注工作台**（2D 矢量标号钉/框选/箭头/画笔/拾色/标尺、视频 `-1F/+1F` 逐帧步进与区间标记、音频波形区间拖拽、3D 表面射线部件打点、Demo 实时试玩与一键抓拍标注）。
@@ -509,6 +517,10 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
   * **前置依赖**：`P2-4`
   * **核心内容**：封装完整 CLI 命令集与同时支持 `stdio` 和 `/mcp` 的原生 MCP Server，严格实现第 5.5 节定义的 9 个工具签名（`search`、`inspect`、`tags_list`、`register`、`checkout`、`project_index`、`project_push`、`project_pull_feedback`、`connector_call`）。
   * **闭环验证**：端到端 MCP 会话演练“检索模板 $\rightarrow$ 物理复制 $\rightarrow$ 推送阶段成果 $\rightarrow$ 拉取多模态批注”全链路零报错跑通。
+* **[P2-6] 实现 GitHub Release 版本检测与单二进制自更新器（`zornu-core::updater`）**
+  * **前置依赖**：`P2-4`、`P2-5`
+  * **核心内容**：实现 `releases/latest` 异步静默探测、$12\text{ 小时}$ 本地缓存与 `config.toml` 开关；实现目标三元组资产匹配、`SHA256SUMS.txt` 强校验与 `self-replace` 运行中二进制原地替换；暴露 CLI `zornu update [--check]` 与本机工作台 `GET /api/update`、`POST /api/update/apply`（校验 `X-Zornu-UI: 1`）。
+  * **闭环验证**：使用本地 Mock Release 服务验证离线零阻塞、篡改哈希包被拦截，以及运行态二进制成功完成原地替换升级。
 
 ---
 
@@ -528,8 +540,8 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 ### Phase 4：桌面级 Web 工作台与多模态精准批注工作室（`ui/`，可与 Phase 3 并行）
 
 * **[P4-1] 搭建全宽三栏外壳、低饱和绛红/纸石 Token、多项目导航与 SSE 总线**
-  * **前置依赖**：`P0-3`、`P2-4`
-  * **核心内容**：在 `ui/src/index.css` 落地第 6 节视觉体系（纯色扁平按钮、淡红底 + `1px` 细红边选中态且标题不变色、左侧无竖条）；接入官方切角字标与「恶魔海马」分层骨骼微动效；实现左轨 `资产库` + 本地多项目列表（含未读新节点呼吸点与新增目录索引）、`SpotlightPalette`（`⌘K`）及全局 SSE 实时同步器。
+  * **前置依赖**：`P0-3`、`P2-4`、`P2-6`
+  * **核心内容**：在 `ui/src/index.css` 落地第 6 节视觉体系（纯色扁平按钮、淡红底 + `1px` 细红边选中态且标题不变色、左侧无竖条）；接入官方切角字标与「恶魔海马」分层骨骼微动效；实现左轨 `资产库` + 本地多项目列表（含未读新节点呼吸点与新增目录索引）、底栏版本状态与一键更新提示、`SpotlightPalette`（`⌘K`）及全局 SSE 实时同步器。
   * **闭环验证**：浅/深色切换自然，零渐变按钮与零 Emoji 门禁达标，外部更新 `zornu.json` 时左轨与顶栏实时响应。
 * **[P4-2] 开发资产库 9 维级联筛选器、5 档无级密度网格/高密列表与单窗导入**
   * **前置依赖**：`P4-1`
@@ -560,9 +572,9 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
   * **前置依赖**：`P3-2`、`P4-5`、`P5-1`
   * **核心内容**：端到端验证两个独立本地项目：① 短片项目复制工作流模板与资产，Agent 推送直出视频与关键帧至阶段看板，人工在看板实施框选拾色、视频逐帧标穿模与配乐区间批注，Agent 拉取双图与坐标精准修复并推送新节点；② Web 游戏项目跨项目物理复制同源机器人与车辆控制器，注册 `pnpm dev` Demo 入口，人工在看板试玩抓拍标注碰撞盒，并由 Agent 将项目内修改的控制器脚本打包沉淀回资产库。
   * **闭环验证**：产品设计文档定义的 **R1–R10** 十项验收标准逐条通过并产出对比基准报告。
-* **[P5-3] 单二进制体积压测、全量安全红队门禁与三端发布构建**
+* **[P5-3] 单二进制体积压测、全量安全红队门禁与 GitHub Release 四端自动发布**
   * **前置依赖**：`P5-2`
-  * **核心内容**：内嵌 `ui/dist` 执行 Release LTO 构建，实测确认单文件体积 $< 15\text{ MB}$、空闲内存 $< 30\text{ MB}$、冷启动 $< 30\text{ ms}$；跑通第 10 节全部 6 项自动化门禁与 GitHub Actions Windows / macOS / Linux 发布流水线。
+  * **核心内容**：内嵌 `ui/dist` 执行 Release LTO 构建，实测确认单文件体积 $< 15\text{ MB}$、空闲内存 $< 30\text{ MB}$、冷启动 $< 30\text{ ms}$；跑通第 10 节全部自动化门禁，通过 `.github/workflows/release.yml` 验证 `v*` 标签触发 Windows / macOS（Apple Silicon & Intel）/ Linux 四份单文件压缩包、`SHA256SUMS.txt` 发布与 `zornu update` 端到端自更新闭环。
   * **闭环验证**：三端单文件可执行程序构建成功且全部满足第 1.1 节刚性 SLA 红线。
 
 ---

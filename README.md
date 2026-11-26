@@ -30,7 +30,7 @@ just release
 - `just gen-types`：从 `crates/zornu-types` 单向导出 `schemas/asset.schema.json`、`schemas/zornu.schema.json` 与 `ui/src/types/generated/index.ts`。
 - `just check`：执行 Rust 格式、编译、严格反冗余 Clippy、契约零漂移检查及前端 TypeScript / ESLint 检查。
 - `just test`：对产品设计文档与工程架构文档中的 `asset.json` / `zornu.json` 实例及多模态批注锚点执行序列化往返验证，并运行生成目录写保护钩子回归（`.agents/hooks.json`）。
-- `just release`：通过全部检查与测试后构建单二进制发布程序 `target/release/zornu`（Windows 为 `zornu.exe`），并在独立临时目录完成冒烟验证。
+- `just release`：通过全部检查与测试后构建单二进制发布程序 `target/release/zornu`（Windows 为 `zornu.exe`），并在独立临时目录完成冒烟验证。向远端推送 `v*` 版本标签时，`.github/workflows/release.yml` 会自动构建 Windows / macOS / Linux 单文件包与 `SHA256SUMS.txt` 并发布至 GitHub Releases，供后续 `zornu update` 检测拉取。
 
 ## 工作区结构
 

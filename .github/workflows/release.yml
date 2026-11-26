@@ -1,0 +1,128 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]*'
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.target }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            archive: zornu-x86_64-pc-windows-msvc.zip
+            bin: zornu.exe
+          - os: macos-latest
+            target: aarch64-apple-darwin
+            archive: zornu-aarch64-apple-darwin.tar.gz
+            bin: zornu
+          - os: macos-latest
+            target: x86_64-apple-darwin
+            archive: zornu-x86_64-apple-darwin.tar.gz
+            bin: zornu
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            archive: zornu-x86_64-unknown-linux-gnu.tar.gz
+            bin: zornu
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Verify tag matches Cargo.toml and ui/package.json versions
+        shell: bash
+        run: |
+          TAG_VER="${GITHUB_REF_NAME#v}"
+          CARGO_VER=$(node -e 'const m = require("fs").readFileSync("Cargo.toml","utf8").match(/^version\s*=\s*"([^"]+)"/m); console.log(m ? m[1] : "");')
+          UI_VER=$(node -p 'require("./ui/package.json").version')
+          if [ "$TAG_VER" != "$CARGO_VER" ] || [ "$TAG_VER" != "$UI_VER" ]; then
+            echo "Version mismatch: tag=$TAG_VER, Cargo.toml=$CARGO_VER, ui/package.json=$UI_VER"
+            exit 1
+          fi
+
+      - uses: pnpm/action-setup@v4
+        with:
+          package_json_file: ui/package.json
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+
+      - uses: extractions/setup-just@v4
+        with:
+          just-version: '1.46.0'
+
+      - name: Install Rust target ${{ matrix.target }}
+        shell: bash
+        run: rustup target add ${{ matrix.target }}
+
+      - name: Build UI and run checks
+        run: |
+          just setup
+          just check
+          just test
+          just build-ui
+
+      - name: Build standalone release binary (${{ matrix.target }})
+        run: cargo build --locked --target ${{ matrix.target }} -p zornu-cli --features embed-ui --release
+
+      - name: Package archive (Unix)
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          mkdir -p dist
+          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
+          chmod +x "dist/${{ matrix.bin }}"
+          tar -C dist -czf "dist/${{ matrix.archive }}" "${{ matrix.bin }}"
+          rm "dist/${{ matrix.bin }}"
+
+      - name: Package archive (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.bin }}" -DestinationPath "dist/${{ matrix.archive }}" -Force
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release-${{ matrix.target }}
+          path: dist/${{ matrix.archive }}
+          if-no-files-found: error
+
+  publish:
+    name: Publish GitHub Release
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate SHA256SUMS.txt
+        working-directory: artifacts
+        run: |
+          ls -lh
+          sha256sum zornu-* > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - name: Create GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            artifacts/zornu-*
+            artifacts/SHA256SUMS.txt
+          generate_release_notes: true
+          prerelease: ${{ contains(github.ref_name, '-') }}
+          fail_on_unmatched_files: true

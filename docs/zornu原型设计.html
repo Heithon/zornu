@@ -2148,6 +2148,10 @@ kbd {
         </div>
         <span class="dot ok pulse"></span>
       </div>
+      <div class="hide-narrow" id="versionRow" style="display:flex;align-items:center;justify-content:space-between;padding:2px 8px 0;font-size:11px;color:var(--ink-3);">
+        <span class="mono" id="appVerLabel">v0.1.0</span>
+        <button class="pill info" id="updatePillBtn" onclick="applyAppUpdate()" title="从 GitHub Releases 下载并替换单文件二进制">可更新 v0.2.0</button>
+      </div>
     </div>
   </aside>
 
@@ -4967,7 +4971,21 @@ function commitImport() {
 addEventListener('dragover', e => e.preventDefault());
 addEventListener('drop', e => { e.preventDefault(); openImport(0); });
 
-/* API 密钥管理 */
+/* API 密钥管理与版本自更新 */
+function applyAppUpdate() {
+  const btn = document.getElementById('updatePillBtn');
+  const ver = document.getElementById('appVerLabel');
+  if (!btn || btn.dataset.done === '1') return;
+  btn.textContent = '校验更新中…';
+  setTimeout(() => {
+    btn.dataset.done = '1';
+    btn.className = 'pill ok';
+    btn.textContent = '已是最新';
+    if (ver) ver.textContent = 'v0.2.0';
+    toast('已从 GitHub Release 校验 SHA-256 并替换二进制，重启后生效');
+  }, 360);
+}
+
 function syncKeyDot() {
   document.getElementById('navKeyDot').hidden = state.keys.every(k => k.ok);
 }
@@ -5018,6 +5036,7 @@ function renderSpot() {
     { l: '导入资产', icon: 'upload', m: '操作', fn: () => openImport() },
     ...PROJECTS.map(p => ({ l: `打开项目：${p.name}`, icon: p.icon, m: '项目', fn: () => openProject(p.id) })),
     { l: '管理 API 密钥', icon: 'key-round', m: '设置', fn: () => openKeys() },
+    { l: '检查 GitHub Release 版本更新', icon: 'arrow-up-circle', m: '系统', fn: () => applyAppUpdate() },
     { l: '切换浅色 / 深色外观', icon: 'moon', m: '外观', fn: () => toggleTheme() }
   ].filter(c => !q || c.l.toLowerCase().includes(q));
 
