@@ -25,7 +25,10 @@ use axum::{
 use serde_json::Value;
 use tokio::{net::TcpListener, sync::oneshot};
 use zeroize::{Zeroize, Zeroizing};
-use zornu_types::{AssetForm, ConnectorRequest, CredentialPromptEvent};
+use zornu_types::{
+    AssetForm, ConnectorCall, ConnectorRequest, CredentialPromptEvent, DefineCredential,
+    PromptCredential,
+};
 
 pub(crate) fn router() -> Router<AppState> {
     let submit_form = Router::new()
@@ -105,22 +108,22 @@ async fn submit(
 impl AppState {
     pub async fn connector(&self, request: ConnectorRequest) -> Result<Value> {
         match request {
-            ConnectorRequest::CredDefine { definition } => {
+            ConnectorRequest::CredDefine(DefineCredential { definition }) => {
                 let state = self.clone();
                 let result =
                     tokio::task::spawn_blocking(move || state.inner.vault.define(&definition))
                         .await??;
                 Ok(serde_json::to_value(result)?)
             }
-            ConnectorRequest::CredPrompt { provider } => {
+            ConnectorRequest::CredPrompt(PromptCredential { provider }) => {
                 self.credential_prompt(&provider, open_page).await
             }
-            ConnectorRequest::Call {
+            ConnectorRequest::Call(ConnectorCall {
                 project_dir,
                 asset_uid,
                 params,
                 output,
-            } => {
+            }) => {
                 let (package, asset, workspace) = self
                     .with_store(move |s| {
                         let project = s.project_by_dir(Path::new(&project_dir))?;

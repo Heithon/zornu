@@ -57,9 +57,11 @@ fn sync_contracts(check: bool) -> Result<()> {
     bindings.visit::<ProjectManifest>();
     bindings.visit::<FeedbackAnchor>();
     bindings.visit::<zornu_types::ToolCall>();
+    bindings.visit::<zornu_types::CheckoutReceipt>();
     bindings.visit::<zornu_types::ProjectSnapshot>();
     bindings.visit::<zornu_types::ProjectEvent>();
     bindings.visit::<zornu_types::FeedbackNote>();
+    bindings.visit::<zornu_types::ProjectFeedback>();
     bindings.visit::<zornu_types::CredentialReceipt>();
     bindings.visit::<zornu_types::ConnectorReceipt>();
     bindings.visit::<zornu_types::EntryReceipt>();

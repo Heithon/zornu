@@ -38,6 +38,7 @@ pub struct FeedbackQuery {
     #[ts(optional = nullable)]
     pub checkpoint_id: Option<CheckpointId>,
     #[serde(default)]
+    #[ts(as = "Option<_>", optional)]
     pub mark_resolved: bool,
 }
 

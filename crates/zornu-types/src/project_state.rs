@@ -51,6 +51,12 @@ pub struct FeedbackNote {
     pub marked_snapshot_path: Option<String>,
 }
 
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ProjectFeedback {
+    pub workspace_dir: String,
+    pub feedback: Vec<FeedbackNote>,
+}
+
 #[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum ProjectEvent {

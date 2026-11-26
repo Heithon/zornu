@@ -88,6 +88,8 @@ export type Auth = { provider: string, env_map: { [key in string]?: string }, };
 
 export type Category = "角色与物体" | "环境与材质" | "动作与表演" | "镜头与视觉" | "声音与文字" | "制作与工具";
 
+export type CheckoutReceipt = { uid: AssetUid, copied_to: SafeRelPath, source_hash: string, };
+
 export type CheckoutRequest = { project_dir: string, asset_uid: AssetUid, dest_rel_path: SafeRelPath, note?: string | null, force?: boolean | null, };
 
 export type Checkpoint = { id: CheckpointId, code?: string | null, title: string, summary: string, created_at: string, starred: boolean, items: Array<DeliverableItem>, };
@@ -96,9 +98,11 @@ export type CheckpointId = string;
 
 export type CheckpointRequest = { title: string, summary: string, items: Array<DeliverableItem>, entries?: Array<ProjectEntry> | null, };
 
+export type ConnectorCall = { project_dir: string, asset_uid: AssetUid, params?: { [key in string]?: JsonValue }, output: SafeRelPath, };
+
 export type ConnectorReceipt = { output: SafeRelPath, stdout: string, stderr: string, };
 
-export type ConnectorRequest = { "action": "call", project_dir: string, asset_uid: AssetUid, params: { [key in string]?: JsonValue }, output: SafeRelPath, } | { "action": "cred_define", definition: CredentialDefinition, } | { "action": "cred_prompt", provider: string, };
+export type ConnectorRequest = { "action": "call" } & ConnectorCall | { "action": "cred_define" } & DefineCredential | { "action": "cred_prompt" } & PromptCredential;
 
 export type ControlledTag = `${TagFacet}:${string}`;
 
@@ -111,6 +115,8 @@ export type CredentialPromptEvent = { url: string, };
 export type CredentialReceipt = { status: CredentialStatus, };
 
 export type CredentialStatus = "unconfigured" | "configured" | "verified" | "invalid";
+
+export type DefineCredential = { definition: CredentialDefinition, };
 
 export type DeliverableItem = { "kind": "video", id: string, title: string, path: SafeRelPath, fps?: number | null, duration_sec?: number | null, } | { "kind": "image", id: string, title: string, path: SafeRelPath, width?: number | null, height?: number | null, } | { "kind": "audio", id: string, title: string, path: SafeRelPath, duration_sec?: number | null, } | { "kind": "3d", id: string, title: string, path: SafeRelPath, } | { "kind": "link", id: string, title: string, url: string, entry_id?: string | null, };
 
@@ -132,7 +138,7 @@ export type FeedbackAnchor = { "kind": "spatial2d", video_frame?: VideoFrameRef 
 
 export type FeedbackNote = { id: string, project_id: string, checkpoint_id: CheckpointId, item_id: string, seq_num: number, anchor: FeedbackAnchor, note: string, status: FeedbackStatus, created_at: string, raw_snapshot_rel?: SafeRelPath | null, marked_snapshot_rel?: SafeRelPath | null, raw_snapshot_path?: string | null, marked_snapshot_path?: string | null, };
 
-export type FeedbackQuery = { checkpoint_id?: CheckpointId | null, mark_resolved: boolean, };
+export type FeedbackQuery = { checkpoint_id?: CheckpointId | null, mark_resolved?: boolean, };
 
 export type FeedbackStatus = "open" | "resolved";
 
@@ -167,6 +173,8 @@ export type ProjectCopyStatus = { uid: AssetUid, copied_to: SafeRelPath, source_
 export type ProjectEntry = { "kind": "file", id: string, label: string, target: SafeRelPath, } | { "kind": "command", id: string, label: string, command: string, url?: string | null, };
 
 export type ProjectEvent = { "type": "project_updated", project_id: string, } | { "type": "checkpoint_pushed", project_id: string, checkpoint_id: CheckpointId, code?: string | null, title: string, } | { "type": "feedback_changed", project_id: string, checkpoint_id?: CheckpointId | null, } | { "type": "project_index_error", project_id?: string | null, message: string, };
+
+export type ProjectFeedback = { workspace_dir: string, feedback: Array<FeedbackNote>, };
 
 export type ProjectIndexRequest = { project_dir: string, name?: string | null, project_type?: ProjectType | null, };
 
@@ -209,6 +217,8 @@ export type ProjectPushRequest = { project_dir: string, title: string, summary: 
 export type ProjectSnapshot = { manifest: ProjectManifest, workspace_dir: string, dir_status: DirectoryStatus, unread_checkpoint_id?: CheckpointId | null, asset_statuses: Array<ProjectCopyStatus>, };
 
 export type ProjectType = "video" | "game" | "hybrid";
+
+export type PromptCredential = { provider: string, };
 
 export type PullFeedbackRequest = { project_dir: string, checkpoint_id?: CheckpointId | null, mark_resolved?: boolean | null, };
 

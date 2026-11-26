@@ -20,20 +20,27 @@ impl AssetStore {
     }
 
     pub fn inspect_asset(&self, uid: &AssetUid) -> Result<AssetManifest> {
-        let manifest: String = self
-            .db
+        Ok(serde_json::from_str(&self.asset_manifest_text(uid)?)?)
+    }
+
+    /// L1 retains the registered JSON, including fields added by asset producers.
+    pub fn asset_manifest_text(&self, uid: &AssetUid) -> Result<String> {
+        self.db
             .query_row(
                 "SELECT manifest_json FROM assets WHERE uid = ?",
                 [uid.as_str()],
                 |r| r.get(0),
             )
             .optional()?
-            .ok_or_else(|| StoreError::MissingAsset(uid.clone()))?;
-        Ok(serde_json::from_str(&manifest)?)
+            .ok_or_else(|| StoreError::MissingAsset(uid.clone()))
     }
 
     pub fn read_guide(&self, uid: &AssetUid) -> Result<String> {
-        let dir = tree::ambient(&self.asset_directory(uid)?)?;
+        let (id, version) = uid.parts();
+        if indexed_hash(&self.db, uid)?.is_none() {
+            return Err(StoreError::MissingAsset(uid.clone()));
+        }
+        let dir = tree::child_dir(&tree::child_dir(&tree::ambient(&self.root)?, id)?, version)?;
         let name = "AGENT_GUIDE.md";
         tree::plain(&dir.symlink_metadata(name)?)?;
         let mut guide = String::new();

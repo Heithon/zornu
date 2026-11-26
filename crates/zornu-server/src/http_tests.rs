@@ -230,7 +230,12 @@ async fn discovery_identifies_the_matching_home_and_real_ephemeral_port() {
     assert!(crate::local_endpoint(&home).await.unwrap().is_none());
     let server = tokio::spawn(crate::serve(listener, home.clone()));
     tokio::time::timeout(Duration::from_secs(5), async {
-        while crate::local_endpoint(&home).await.unwrap() != Some(addr) {
+        while crate::local_endpoint(&home)
+            .await
+            .unwrap()
+            .map(|e| e.address)
+            != Some(addr)
+        {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
     })

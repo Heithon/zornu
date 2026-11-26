@@ -15,6 +15,14 @@ struct Record {
     instance: String,
 }
 
+pub const INSTANCE_HEADER: &str = "x-zornu-instance";
+
+#[derive(Debug, PartialEq, Eq)]
+pub struct LocalEndpoint {
+    pub address: SocketAddr,
+    pub instance: String,
+}
+
 pub(crate) struct Instance {
     _lock: File,
     record: PathBuf,
@@ -86,7 +94,7 @@ fn server_holds_lock(home: &Path) -> std::io::Result<bool> {
 }
 
 /// Find the loopback server for this home, including ephemeral serve ports.
-pub async fn local_endpoint(home: &Path) -> Result<Option<SocketAddr>> {
+pub async fn local_endpoint(home: &Path) -> Result<Option<LocalEndpoint>> {
     if !server_holds_lock(home)? {
         return Ok(None);
     }
@@ -108,11 +116,14 @@ pub async fn local_endpoint(home: &Path) -> Result<Option<SocketAddr>> {
             if response.status().is_success()
                 && response
                     .headers()
-                    .get("x-zornu-instance")
+                    .get(INSTANCE_HEADER)
                     .and_then(|h| h.to_str().ok())
                     == Some(record.instance.as_str()) =>
         {
-            Ok(Some(address))
+            Ok(Some(LocalEndpoint {
+                address,
+                instance: record.instance,
+            }))
         }
         Ok(_) => Ok(None),
         Err(error) if error.is_connect() || !server_holds_lock(home)? => Ok(None),

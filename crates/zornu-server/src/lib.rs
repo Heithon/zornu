@@ -35,7 +35,7 @@ use zornu_core::{
 };
 use zornu_worker::launcher::Launcher;
 
-pub use discovery::local_endpoint;
+pub use discovery::{LocalEndpoint, local_endpoint};
 
 #[derive(Clone)]
 pub struct AppState {
@@ -127,12 +127,17 @@ pub fn router(state: AppState) -> Router {
 async fn health(State(state): State<AppState>) -> impl IntoResponse {
     let mut response =
         Json(json!({"status":"ok","version":env!("CARGO_PKG_VERSION")})).into_response();
-    if let Some(id) = state.inner.instance.get() {
-        response
-            .headers_mut()
-            .insert("x-zornu-instance", id.parse().expect("hex instance ID"));
-    }
+    identify(&state, &mut response);
     response
+}
+
+fn identify(state: &AppState, response: &mut axum::response::Response) {
+    if let Some(id) = state.inner.instance.get() {
+        response.headers_mut().insert(
+            discovery::INSTANCE_HEADER,
+            id.parse().expect("hex instance ID"),
+        );
+    }
 }
 
 pub async fn serve(listener: TcpListener, home: PathBuf) -> Result<()> {

@@ -103,6 +103,13 @@ pub struct CheckoutRequest {
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+pub struct CheckoutReceipt {
+    pub uid: AssetUid,
+    pub copied_to: SafeRelPath,
+    pub source_hash: String,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(deny_unknown_fields)]
 pub struct ProjectIndexRequest {
     pub project_dir: String,
@@ -152,21 +159,34 @@ pub struct CredentialDefinition {
 }
 
 #[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
-#[serde(tag = "action", rename_all = "snake_case", deny_unknown_fields)]
+#[serde(tag = "action", rename_all = "snake_case")]
 pub enum ConnectorRequest {
-    Call {
-        project_dir: String,
-        asset_uid: AssetUid,
-        #[serde(default)]
-        params: BTreeMap<String, serde_json::Value>,
-        output: SafeRelPath,
-    },
-    CredDefine {
-        definition: CredentialDefinition,
-    },
-    CredPrompt {
-        provider: String,
-    },
+    Call(ConnectorCall),
+    CredDefine(DefineCredential),
+    CredPrompt(PromptCredential),
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct ConnectorCall {
+    pub project_dir: String,
+    pub asset_uid: AssetUid,
+    #[serde(default)]
+    #[ts(as = "Option<_>", optional)]
+    pub params: BTreeMap<String, serde_json::Value>,
+    pub output: SafeRelPath,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct DefineCredential {
+    pub definition: CredentialDefinition,
+}
+
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct PromptCredential {
+    pub provider: String,
 }
 
 /// REST、CLI 与两种 MCP 传输共用的九个操作。
