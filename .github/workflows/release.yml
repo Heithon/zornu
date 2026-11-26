@@ -24,7 +24,7 @@ jobs:
             target: aarch64-apple-darwin
             archive: zornu-aarch64-apple-darwin.tar.gz
             bin: zornu
-          - os: macos-latest
+          - os: macos-15-intel
             target: x86_64-apple-darwin
             archive: zornu-x86_64-apple-darwin.tar.gz
             bin: zornu
@@ -61,26 +61,20 @@ jobs:
         with:
           just-version: '1.46.0'
 
-      - name: Install Rust target ${{ matrix.target }}
+      - name: Verify native Rust target
         shell: bash
-        run: rustup target add ${{ matrix.target }}
-
-      - name: Build UI and run checks
         run: |
-          just setup
-          just check
-          just test
-          just build-ui
+          test "$(rustc -vV | sed -n 's/^host: //p' | tr -d '\r')" = "${{ matrix.target }}"
 
-      - name: Build standalone release binary (${{ matrix.target }})
-        run: cargo build --locked --target ${{ matrix.target }} -p zornu-cli --features embed-ui --release
+      - run: just setup
+      - uses: ./.github/actions/workspace-gates
 
       - name: Package archive (Unix)
         if: runner.os != 'Windows'
         shell: bash
         run: |
           mkdir -p dist
-          cp "target/${{ matrix.target }}/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
+          cp "target/release/${{ matrix.bin }}" "dist/${{ matrix.bin }}"
           chmod +x "dist/${{ matrix.bin }}"
           tar -C dist -czf "dist/${{ matrix.archive }}" "${{ matrix.bin }}"
           rm "dist/${{ matrix.bin }}"
@@ -90,7 +84,7 @@ jobs:
         shell: pwsh
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
-          Compress-Archive -Path "target/${{ matrix.target }}/release/${{ matrix.bin }}" -DestinationPath "dist/${{ matrix.archive }}" -Force
+          Compress-Archive -Path "target/release/${{ matrix.bin }}" -DestinationPath "dist/${{ matrix.archive }}" -Force
 
       - uses: actions/upload-artifact@v4
         with:

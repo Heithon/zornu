@@ -131,7 +131,7 @@ zornu/
 
 ## 3. 数据库完整建表规范（SQLite DDL）
 
-每个连接启用 WAL、`synchronous=NORMAL`、外键和 5000 毫秒忙等待，SQLite 页缓存按需使用，目标上限为 8 MiB。首次建库在进程间文件锁保护下切换 WAL，并在同一事务安装表结构和初始词表。下列为表与索引，完整迁移包含标签计数触发器及内置词条。[0001_init.sql](../crates/zornu-core/migrations/0001_init.sql)
+每个连接启用 WAL、`synchronous=NORMAL`、外键和 5000 毫秒忙等待，页缓存按需使用，上限为 8 MiB。建库及升级受进程间文件锁保护。下列为 v1 基础表，v2 增量迁移添加项目副本的 `working_hash`、阶段内批注序号唯一索引、已提交事件表 `project_events` 与双图恢复表 `feedback_writes`。[基础迁移](../crates/zornu-core/migrations/0001_init.sql) · [Phase 2 迁移](../crates/zornu-core/migrations/0002_projects.sql)
 
 ```sql
 -- 1. 资产主表（六角色 x 五形态统一存储，工作流作为 role = 'template'、AI 技能规范作为 role = 'skill' 入库）
@@ -355,16 +355,16 @@ CREATE TABLE IF NOT EXISTS credential_providers (
 ### 5.3 多模态批注与双图合成落盘流水线（`zornu-core::feedback`）
 
 1. **前端双图合成**：当用户在图片或暂停视频帧完成框选/箭头/画笔/图钉绘制时，前端在内存创建与源媒体同尺寸（上限封顶 `1920px` 长边以省视觉 Token）的 `OffscreenCanvas`：先输出纯净 `raw.png`，再按统一视觉规范绘制绛红描边（`#C85256`）与高对比度 `#N` 角标导出 `marked.png`。
-2. **原子落盘与索引**：前端通过 `POST /api/projects/{id}/checkpoints/{cp_id}/feedback`（Multipart 携带 `anchor_json`、`note` 及可选的 `raw.png`/`marked.png`）提交；后端校验 PNG 魔数后原子写入 `<workspace_dir>/.zornu/feedback/<cp_id>/ann_<seq>_raw.png` 与 `ann_<seq>_marked.png`，记录进 `feedback_notes` 表并广播 SSE。
+2. 前端通过 `POST /api/projects/{id}/checkpoints/{cp_id}/feedback` 提交 multipart 字段 `item_id`、`anchor_json`、`note` 和成对可选的 `raw.png` 与 `marked.png`。后端校验归属和 PNG 魔数，将双图原子发布至 `<workspace_dir>/.zornu/feedback/<cp_id>/ann_<seq>_{raw,marked}.png`，记录进 `feedback_notes` 后广播 SSE。返回记录保留双图相对路径，并提供 `raw_snapshot_path` 和 `marked_snapshot_path` 供本机 Agent 打开。
 
 ### 5.4 API 密钥隔离存储与进程树监管器（`vault` + `supervisor` + `scrubber`）
 
-1. **本地密钥录入链路**：Agent 调用 `zornu_connector_call(action="cred_prompt")` 生成 $5\text{ 分钟}$ 短效 `nonce`，经 SSE 唤醒工作台弹出 `KeyringDialog`（未打开网页时自动唤起本机密钥填写页）；用户填入的 API 密钥直传操作系统 `keyring::Entry`，内存使用 `Zeroize` 立即清零，校验通过后仅向 Agent 返回 `{"status": "verified"}`。
+1. **本地密钥录入链路**。Agent 调用 `zornu_connector_call(action="cred_prompt")` 生成五分钟有效的一次性 `nonce`。在线工作台通过 SSE 显示录入窗口，未打开网页时自动唤起本机填写页，无活跃服务时启动临时回环页。用户填写的密钥保存在操作系统 `keyring::Entry`，内存使用 `Zeroize` 清零。配置握手并验证通过后向 Agent 返回 `{"status":"verified"}`，仅登记字段并完成录入时返回 `{"status":"configured"}`。
 2. **连接器隔离调用与日志脱敏**：Agent 调用云端 `connector` 资产时，`Command::env_clear()` 清空环境后仅放行基础系统白名单变量并注入 `ZORNU_CRED_*`；子进程绑定 Windows `JobObject` (`KILL_ON_JOB_CLOSE`) 或 Unix `PGID`；`stdout/stderr` 经 `aho-corasick` 自动机跨分片实时替换敏感串为 `[REDACTED]`，最终媒体文件直接写入目标项目指定路径。
 
 ### 5.5 双通道精简接口矩阵（REST/SSE + 9 个 MCP Server 工具）
 
-MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp`，严格将工具总数控制在 **9 个** 以内：
+MCP Server 通过 `zornu mcp`（stdio）与 `http://127.0.0.1:<port>/mcp` 提供同一组九个工具。CLI 与 stdio 发现同一 `ZORNU_HOME` 上的在线服务时，与该服务共用事件和凭据录入会话。独立运行时直接读写该库，`cred_prompt` 按需启动临时回环填写页。
 
 | MCP Tool 名称 | 对应 CLI 命令 | 核心入参 | 核心职责与返回策略 |
 | :--- | :--- | :--- | :--- |
@@ -381,7 +381,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 ### 5.6 版本静默检测与单二进制原地自更新（`zornu-core::updater`）
 
 1. **异步非阻塞版本探测**：服务启动或执行 `zornu update --check` 时，后台异步请求 `GET https://api.github.com/repos/Heithon/zornu/releases/latest`，使用 `semver` 比对 `tag_name` 与当前 `CARGO_PKG_VERSION`。结果写入 `~/.zornu/update_cache.json` 缓存 $12\text{ 小时}$ 避免触发 GitHub API 速率限制；离线、内网或超时均静默跳过（零阻塞启动），并支持在 `config.toml` 中配置 `check_updates = false` 关闭自动检查。
-2. **完整性校验与跨平台运行态替换**：触发更新（CLI `zornu update` 或本机 UI `POST /api/update/apply` 携带 `X-Zornu-UI: 1`）时，按编译期目标三元组（`x86_64-pc-windows-msvc` / `aarch64-apple-darwin` / `x86_64-apple-darwin` / `x86_64-unknown-linux-gnu`）拉取对应压缩包与 `SHA256SUMS.txt`；在临时目录完成 `sha2` 摘要强校验与解压后，调用 `self_replace::self_replace` 将当前运行中的可执行文件安全移走并写入新二进制（兼容 Windows 对运行中 `zornu.exe` 的文件锁）。
+2. 用户通过 CLI `zornu update` 或携带 `X-Zornu-UI: 1` 的本机 `POST /api/update/apply` 应用升级。按操作系统和 CPU 架构匹配发布包，Windows x86_64 的 GNU 与 MSVC 构建均选用 `zornu-x86_64-pc-windows-msvc.zip`，两个 macOS 架构及 Linux x86_64 各自选用发布工作流对应的 `.tar.gz`。依据 `SHA256SUMS.txt` 校验压缩包，在临时目录提取后通过 `self_replace` 替换运行中的可执行文件。
 
 ---
 
@@ -530,6 +530,20 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
   * **前置依赖**：`P2-4`、`P2-5`
   * **核心内容**：实现 `releases/latest` 异步静默探测、$12\text{ 小时}$ 本地缓存与 `config.toml` 开关；实现目标三元组资产匹配、`SHA256SUMS.txt` 强校验与 `self-replace` 运行中二进制原地替换；暴露 CLI `zornu update [--check]` 与本机工作台 `GET /api/update`、`POST /api/update/apply`（校验 `X-Zornu-UI: 1`）。
   * **闭环验证**：使用本地 Mock Release 服务验证离线零阻塞、篡改哈希包被拦截，以及运行态二进制成功完成原地替换升级。
+
+#### Phase 2 本机验收记录（2026-11-27）
+
+Windows x64，系统 Build 26200，Rust 1.93.1，目标 `x86_64-pc-windows-gnu`。`just check`、`just test`、`just test-redteam`、`just release` 和 `just bench-search` 全部通过。下表记录本机单次实测值。
+
+| 验收项 | 实测结果 |
+| --- | --- |
+| 内嵌工作台的发布程序 | 7,925,760 字节，限额 15,000,000 字节。SHA-256 为 `6cef43d2aaa088d6ce26f5cd3b0dce08bde8ce056143f078539f49a15e5e1362` |
+| 两个项目同时监听 | 从外部修改清单到收到对应的已提交阶段事件耗时 211.63 ms，限额 300 ms |
+| 三代进程树 | 连接器取消后 1.17 ms 全部退出，项目入口停止后 2.78 ms 全部退出，限额均为 100 ms |
+| 三个项目并发 30 秒 | 1,908 次清单写入、1,050 对 PNG 上传、6,402 次 FTS 查询，最终快照与磁盘一致 |
+| 万条资产混合检索 | 五组查询各热查 100 次，最慢一次 1.185 ms，限额 5 ms |
+
+真实进程测试覆盖独立 CLI 和 stdio、在线 HTTP MCP 与 SSE、双图批注往返，以及工作台被强制结束后同一 stdio 会话继续读写。临时本机凭据页已验证提交与过期关闭，系统密钥库测试使用唯一临时条目并在退出时清理。Windows 临时运行程序成功完成原地升级并执行新程序。四组发布包名和两种归档格式均经过参数化测试。macOS 两种架构与 Linux x86_64 的原生执行留待相应 CI 运行器验收。
 
 ---
 

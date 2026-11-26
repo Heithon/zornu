@@ -285,7 +285,7 @@ ZORNU 可以同时纳管本机多个视频或游戏项目。项目存放在用�
 | `zornu_project_index` | 在目标目录初始化或注册 `zornu.json` 至 ZORNU 工作台监听，返回项目信息及当前资产清单（含用户选入的 `pending` 待复制项与已复制项状态） |
 | `zornu_project_push` | Agent 完成阶段工作后向 `zornu.json` 追加新 `checkpoint`（含视频、截图、音频、3D、Demo 入口），经 SSE 主动触发前端看板刷新 |
 | `zornu_project_pull_feedback` | 拉取人类在指定项目/阶段节点留下的全部多模态批注清单（含合成标注图本地路径、帧号、时间区间与三维坐标） |
-| `zornu_connector_call` / `cred_setup` | 唤起本机 API 密钥录入，或在不向 Agent 暴露明文密钥的前提下调用云端 `connector` 资产将结果写入项目目录 |
+| `zornu_connector_call` | `cred_define` 登记服务，`cred_prompt` 唤起本机密钥录入，`call` 通过隔离进程调用连接器并将结果写入项目目录。Agent 只接收状态与调用结果。 |
 
 ## 9. 系统架构与数据模型
 

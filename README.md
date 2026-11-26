@@ -2,7 +2,7 @@
 
 ZORNU 是面向创作者与 Agent 的本地优先数字创作资产库与多项目阶段成果审阅工作台。ZORNU 提供自包含标准资产（含作为 `template` 提供的多资产工作流方案），并通过索引外部项目目录中的 `zornu.json` 提供阶段性成果看板、多模态精准批注与显式启动入口。
 
-当前已完成 Phase 0 和 **Phase 1**。Rust 核心支持资产入库、检索、归档分享和项目物理复制。下一项 P2-1 将监听外部项目清单，同步阶段成果。
+Phase 2 提供本机项目监听、阶段推送、批注存储、受控执行、双传输 MCP 和自更新。创作者可以通过 CLI 与 Agent 客户端使用这些能力。内嵌网页当前提供契约浏览和凭据录入，完整阶段看板与画板排在 Phase 4。
 
 ## 本地启动
 
@@ -26,11 +26,37 @@ Vite 开发工作台默认运行在 `http://127.0.0.1:4261`。运行 `just serve
 
 `import_archive` 接受归档路径和宿主已探测的运行时版本表（如 `node → 22.0.0`）。返回值列出已导入的版本、缺少的资产、未满足的运行时要求及待配置的凭据服务名。归档处理中只读取配置状态。单份元数据上限为 16 MiB，归档上限为 100,000 个条目及 256 GiB 解压内容。[依赖锁 Schema](schemas/dependencies.schema.json) · [分享包 Schema](schemas/bundle.schema.json)
 
+本机工作台可通过 `GET /api/assets/{uid}/archive` 下载归档。向 `POST /api/assets/import` 提交 `{"archive_path":"本机已选归档路径"}`，服务会探测宿主运行时并返回导入报告。
+
 ## 项目选片与复制
 
 `AssetStore::stage_asset` 和 `unstage_asset` 在已有 `zornu.json` 的项目中增删待复制记录，同时更新 SQLite。确认项目相对目录后，`checkout_asset` 优先使用写时复制，将完整资产包复制为可编辑的项目副本，登记 `copied_to` 和与入库一致的 `source_hash`。未挂单的资产也可直接复制到新目录或空目录。
 
 `refresh_project_assets` 返回每份副本的工作摘要和 `clean`、`modified`、`missing` 状态。覆盖已修改的登记副本需要显式传入 `force_overwrite`。要将修改带到其他项目，更新副本清单的版本和载荷摘要后，调用 `register` 将它登记为新版本。
+
+## CLI 与 MCP
+
+命令行、stdio 和本机 HTTP 使用同一个 `ZORNU_HOME`（默认 `~/.zornu`）。`zornu serve --port 0` 会选择空闲端口，并向标准错误输出 `ZORNU http://127.0.0.1:<port>`。Agent 可启动 `zornu mcp` 使用 stdio，或连接正在运行的工作台的 `/mcp`。已启动的工作台接收阶段与凭据提示事件，关闭工作台后 CLI 和 stdio 仍可直接操作本地项目。
+
+```sh
+zornu register ./storyboard-package
+zornu search "短片" --role template
+zornu inspect storyboard@1.0.0 --level L2
+zornu project ./film --project-type video --name "短片"
+zornu checkout storyboard@1.0.0 --project-dir ./film --dest-rel-path assets/storyboard
+zornu push ./film --title "第一镜" --summary "初版构图" --items @items.json
+zornu feedback ./film
+```
+
+`items.json` 是交付物数组，例如 `[{"kind":"image","id":"frame","title":"关键帧","path":"renders/frame.png"}]`。Agent 通过 `tools/list` 读取九项工具的参数 Schema。凭据定义与录入归属 `zornu_connector_call` 的 `cred_define` 和 `cred_prompt` 动作。用户在本机页面填写密钥，有效期五分钟。未启动工作台时，该操作打开临时回环填写页。
+
+### 阶段成果、批注与执行
+
+- 订阅 `GET /api/events` 接收 `checkpoint_pushed`、`project_updated`、`feedback_changed` 和 `project_index_error`。每条项目事件均带 `type`。读取历史节点时，只有与当前未读 ID 匹配的确认操作才会清除未读标记。
+- `POST /api/projects/{id}/checkpoints/{cp}/feedback` 接收 multipart 字段 `item_id`、`anchor_json`、`note` 和成对可选的 `raw.png`、`marked.png`。返回的批注包含序号、锚点、项目相对路径及可供本机 Agent 打开的绝对路径。`mark_resolved` 作用于请求指定的项目及可选阶段。
+- `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range。项目清单的 `command` 项由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1`。
+- 连接器从标准输入读取参数 JSON，通过 `auth.env_map` 指定的 `ZORNU_CRED_*` 变量使用密钥，将产物写入 `ZORNU_OUTPUT_PATH`。运行成功后 ZORNU 将产物发布至调用方指定的项目相对路径。
+- `zornu update --check` 比较版本，`zornu update` 校验发布包的 SHA-256 后应用升级。在 `ZORNU_HOME/config.toml` 中设置 `check_updates = false` 可关闭启动时的后台检查。正常检查结果缓存 12 小时。
 
 ## 契约与质量门禁
 
@@ -44,9 +70,9 @@ just release
 - `just gen-types` 从 `crates/zornu-types` 生成资产清单、项目清单、依赖锁及分享包的 JSON Schema，以及 `ui/src/types/generated/index.ts`。
 - `just check`：执行 Rust 格式、编译、严格反冗余 Clippy、契约零漂移检查及前端 TypeScript / ESLint 检查。
 - `just test` 验证文档清单和批注契约、生成目录写保护，以及临时数据库中的资产写入回滚、混合检索与 WAL 并发读写。
-- `just test-redteam` 运行生成目录写保护和资产包导入边界回归。`just test` 也覆盖跨库往返、缺项报告与失败回滚。
+- `just test-redteam` 覆盖生成目录写保护、资产包与项目文件边界、批注恢复、进程树清理和凭据脱敏。系统密钥库测试使用隔离的临时条目并在结束时清理。
 - `just bench-search` 在临时数据库写入 10,000 个资产，用 release 构建测量关键词和分面组合查询。每组热查 100 次，输出中位数、P95 和最大耗时，单次耗时须低于 5 毫秒。
-- `just release`：通过全部检查与测试后构建单二进制发布程序 `target/release/zornu`（Windows 为 `zornu.exe`），并在独立临时目录完成冒烟验证。向远端推送 `v*` 版本标签时，`.github/workflows/release.yml` 会自动构建 Windows / macOS / Linux 单文件包与 `SHA256SUMS.txt` 并发布至 GitHub Releases，供后续 `zornu update` 检测拉取。
+- `just release` 构建内嵌网页的单文件程序（Windows 为 `zornu.exe`），在独立临时数据目录检查大小低于 15 MB，并以真实进程验证 CLI、stdio、HTTP 和 SSE。版本标签触发的工作流生成 Windows、macOS 两种架构和 Linux 的归档及 `SHA256SUMS.txt`。
 
 ## 工作区结构
 

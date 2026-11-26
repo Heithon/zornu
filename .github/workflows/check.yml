@@ -28,4 +28,4 @@ jobs:
       - run: just setup
       - run: just gen-types
       - run: git diff --exit-code -- schemas/ ui/src/types/generated/
-      - run: just release
+      - uses: ./.github/actions/workspace-gates

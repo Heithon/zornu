@@ -25,6 +25,11 @@ _generated-guard:
 test-redteam: _generated-guard
     cargo test --locked -p zornu-core --test asset_store store_rejects_
     cargo test --locked -p zornu-core --test checkout
+    cargo test --locked -p zornu-core --test project_index
+    cargo test --locked -p zornu-core --test project_index three_project_wal_torture -- --ignored --exact --nocapture
+    cargo test --locked -p zornu-core --lib vault::tests
+    cargo test --locked -p zornu-worker --test isolation
+    cargo test --locked -p zornu-server --lib
 
 bench-search:
     cargo test --locked --release -p zornu-core --test asset_index mixed_search_10000 -- --ignored --exact --nocapture
@@ -42,4 +47,4 @@ build-single: build-ui
     cargo build --locked -p zornu-cli --features embed-ui --release
 
 release: check test build-single
-    node --test scripts/single-binary.test.mjs
+    node --test scripts/single-binary.test.mjs scripts/phase2.test.mjs

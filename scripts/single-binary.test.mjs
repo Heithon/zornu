@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { copyFile, mkdtemp, readFile, rmdir, unlink } from "node:fs/promises";
+import { copyFile, mkdir, mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
@@ -15,12 +15,18 @@ test("the standalone binary serves the workbench and both published schemas", as
   const root = fileURLToPath(new URL("../", import.meta.url));
   const target = path.resolve(root, process.env.CARGO_TARGET_DIR ?? "target");
   await copyFile(path.join(target, "release", name), binary);
+  const home = path.join(directory, "home");
+  await mkdir(home);
+  await writeFile(path.join(home, "config.toml"), "check_updates = false\n");
   const child = spawn(binary, ["serve", "--port", "0"], {
     cwd: directory, windowsHide: true, stdio: ["ignore", "ignore", "pipe"], timeout: 20000,
+    env: { ...process.env, ZORNU_HOME: home },
   });
   const closed = once(child, "close");
   const log = createInterface({ input: child.stderr });
   try {
+    const { size } = await stat(binary);
+    assert.ok(size < 15_000_000, `standalone binary is ${size} bytes`);
     const { value: ready } = await log[Symbol.asyncIterator]().next();
     assert.match(ready, /^ZORNU http:\/\/127\.0\.0\.1:\d+$/);
     const base = ready.slice("ZORNU ".length);
@@ -51,7 +57,6 @@ test("the standalone binary serves the workbench and both published schemas", as
     log.close();
     child.kill();
     await closed;
-    await unlink(binary);
-    await rmdir(directory);
+    await rm(directory, { recursive: true, force: true });
   }
 });
