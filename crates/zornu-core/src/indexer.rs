@@ -128,7 +128,11 @@ impl AssetStore {
     }
 
     pub fn project_by_dir(&self, path: &Path) -> Result<ProjectSnapshot> {
-        let root = dunce::canonicalize(path)?;
+        let root = match dunce::canonicalize(path) {
+            Ok(root) => root,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => std::path::absolute(path)?,
+            Err(e) => return Err(e.into()),
+        };
         let row = self
             .db
             .query_row(
@@ -147,7 +151,16 @@ impl AssetStore {
         name: Option<&str>,
         kind: Option<ProjectType>,
     ) -> Result<ProjectSnapshot> {
-        let work = Workspace::register(path, &self.root, &self.db, name, kind)?;
+        let work = match Workspace::register(path, &self.root, &self.db, name, kind) {
+            Ok(work) => work,
+            Err(StoreError::Io(e)) if e.kind() == std::io::ErrorKind::NotFound => {
+                let mut saved = self.project_by_dir(path)?;
+                self.mark_missing(&saved.manifest.project_id)?;
+                saved.dir_status = zornu_types::DirectoryStatus::Missing;
+                return Ok(saved);
+            }
+            Err(e) => return Err(e),
+        };
         work.recover(&mut self.db)?;
         let doc = work.read()?;
         work.sync(&mut self.db, &doc, &work.statuses(&doc)?)?;
@@ -164,7 +177,21 @@ impl AssetStore {
         entries: Option<Vec<ProjectEntry>>,
     ) -> Result<Checkpoint> {
         let (work, mut doc) = self.project(path)?;
-        let count = doc.manifest.checkpoints.len() + 1;
+        // A migrated manifest can contain just the latest historical milestone, e.g. cp_04.
+        let count = doc
+            .manifest
+            .checkpoints
+            .iter()
+            .filter_map(|c| {
+                c.code
+                    .as_deref()
+                    .and_then(|s| s.strip_prefix('#'))
+                    .or_else(|| c.id.as_str().strip_prefix("cp_"))
+                    .and_then(|s| s.parse::<u64>().ok())
+            })
+            .fold(doc.manifest.checkpoints.len() as u64, u64::max)
+            .checked_add(1)
+            .ok_or(StoreError::ProjectConflict("阶段编号超出上限"))?;
         let cp = Checkpoint {
             id: new_id(&self.db, "cp")?.parse()?,
             code: Some(format!("#{count:02}")),
@@ -203,6 +230,24 @@ impl AssetStore {
             |r| r.get::<_, bool>(0),
         )? {
             return Err(StoreError::UnknownProject);
+        }
+        tx.commit()?;
+        Ok(())
+    }
+
+    pub(super) fn mark_missing(&mut self, id: &str) -> Result<()> {
+        let tx = self.db.transaction()?;
+        if tx.execute(
+            "UPDATE projects SET dir_status='missing' WHERE id=?1 AND dir_status='online'",
+            [id],
+        )? > 0
+        {
+            record(
+                &tx,
+                &ProjectEvent::ProjectUpdated {
+                    project_id: id.to_owned(),
+                },
+            )?;
         }
         tx.commit()?;
         Ok(())

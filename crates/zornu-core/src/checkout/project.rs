@@ -35,12 +35,24 @@ pub(crate) struct Document {
     changed: bool,
 }
 
+fn unique_items(items: &[zornu_types::DeliverableItem]) -> Result<()> {
+    let mut ids = HashSet::new();
+    if items
+        .iter()
+        .any(|i| i.id().is_empty() || !ids.insert(i.id()))
+    {
+        return Err(StoreError::ProjectConflict("阶段交付物需要唯一且非空的 ID"));
+    }
+    Ok(())
+}
+
 impl Document {
     pub(crate) fn prepend_checkpoint(
         &mut self,
         cp: Checkpoint,
         entries: Option<Vec<ProjectEntry>>,
     ) -> Result<()> {
+        unique_items(&cp.items)?;
         let object = self.raw.as_object_mut().expect("parsed project object");
         object
             .entry("checkpoints")
@@ -266,6 +278,18 @@ impl Workspace {
     ) -> Result<Self> {
         let work = Self::open_inner(path, store, true)?;
         if !exists(&work.dir, MANIFEST)? {
+            let bound: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM projects WHERE workspace_dir=?1)",
+                [work.path.to_str().expect("validated workspace path")],
+                |row| row.get(0),
+            )?;
+            if bound {
+                return Err(io::Error::new(
+                    io::ErrorKind::NotFound,
+                    "已登记项目的 zornu.json 缺失",
+                )
+                .into());
+            }
             let project_name = name
                 .or_else(|| work.path.file_name()?.to_str())
                 .ok_or(StoreError::Layout("初始化项目需要名称"))?;
@@ -297,10 +321,15 @@ impl Workspace {
     }
 
     fn open_manifest(dir: &Dir) -> Result<cap_std::fs::File> {
-        let file = dir.open_with(
-            MANIFEST,
-            OpenOptions::new().read(true).follow(FollowSymlinks::No),
-        )?;
+        let mut opts = OpenOptions::new();
+        opts.read(true).follow(FollowSymlinks::No);
+        #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+        {
+            use cap_std::fs::OpenOptionsExt;
+            // An external edit may swap a FIFO into place immediately before this open.
+            opts.custom_flags(rustix::fs::OFlags::NONBLOCK.bits() as i32);
+        }
+        let file = dir.open_with(MANIFEST, &opts)?;
         let metadata = file.metadata()?;
         tree::plain(&metadata)?;
         if !metadata.is_file() {
@@ -324,6 +353,13 @@ impl Workspace {
         let before = self.manifest_text()?;
         scan::check(before.as_bytes())?;
         let manifest: ProjectManifest = scan::metadata(before.as_bytes())?;
+        let mut checkpoints = HashSet::new();
+        for cp in &manifest.checkpoints {
+            if !checkpoints.insert(cp.id.as_str().to_lowercase()) {
+                return Err(StoreError::ProjectConflict("阶段 ID 对应的批注目录重复"));
+            }
+            unique_items(&cp.items)?;
+        }
         let mut pending = HashSet::new();
         let mut paths = Vec::new();
         for asset in &manifest.assets {

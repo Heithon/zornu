@@ -272,12 +272,22 @@ impl AssetStore {
         mark_resolved: bool,
     ) -> Result<Vec<FeedbackNote>> {
         let id = cp.map(CheckpointId::as_str);
-        if !self.db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1)",
-            [project],
-            |r| r.get::<_, bool>(0),
-        )? {
-            return Err(StoreError::UnknownProject);
+        let (workspace, pending): (String, bool) = self
+            .db
+            .query_row(
+                "SELECT workspace_dir,dir_status='online' AND EXISTS
+               (SELECT 1 FROM feedback_writes WHERE project_id=?1) FROM projects WHERE id=?1",
+                [project],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownProject)?;
+        if pending {
+            let (work, doc) = self.project(Path::new(&workspace))?;
+            if doc.manifest.project_id != project {
+                return Err(StoreError::ProjectConflict("项目目录已绑定另一项目 ID"));
+            }
+            recover(&mut self.db, &work, project)?;
         }
         let behavior = if mark_resolved {
             TransactionBehavior::Immediate

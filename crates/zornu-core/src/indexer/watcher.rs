@@ -11,10 +11,8 @@ use notify_debouncer_mini::{
     Config, DebounceEventResult, Debouncer, new_debouncer_opt,
     notify::{RecommendedWatcher, RecursiveMode},
 };
-use rusqlite::params;
 use zornu_types::ProjectEvent;
 
-use super::record;
 use crate::{
     feedback,
     store::{AssetStore, Result, StoreError, plain_directory},
@@ -188,7 +186,7 @@ impl<F: Fn(ProjectEvent)> Monitor<F> {
                 {
                     return Err(e.into());
                 }
-                return self.missing(id);
+                return self.store.mark_missing(id);
             }
             Err(e) => return Err(e),
         }
@@ -215,30 +213,12 @@ impl<F: Fn(ProjectEvent)> Monitor<F> {
             if matches!(&e,StoreError::Io(err) if err.kind()==io::ErrorKind::NotFound)
                 && root.join("zornu.json").try_exists().is_ok_and(|ok| !ok)
             {
-                if let Err(e) = self.missing(id) {
+                if let Err(e) = self.store.mark_missing(id) {
                     self.report(Some(id), &e);
                 }
             } else {
                 self.report(Some(id), &e);
             }
         }
-    }
-
-    fn missing(&mut self, id: &str) -> Result<()> {
-        let tx = self.store.db.transaction()?;
-        if tx.execute(
-            "UPDATE projects SET dir_status='missing' WHERE id=?1 AND dir_status='online'",
-            params![id],
-        )? > 0
-        {
-            record(
-                &tx,
-                &ProjectEvent::ProjectUpdated {
-                    project_id: id.to_owned(),
-                },
-            )?;
-        }
-        tx.commit()?;
-        Ok(())
     }
 }
