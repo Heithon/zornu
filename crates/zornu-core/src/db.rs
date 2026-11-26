@@ -122,16 +122,17 @@ pub(crate) fn index_manifest(
              VALUES (?1, ?2->>'id', ?2->>'version', ?2->>'name', ?2->>'role', ?2->>'form',
                      ?2->>'modality', ?2->>'category', ?2->>'summary', ?2, ?3, ?4,
                      ?2->>'parent_uid', json_extract(?2, '$.auth.provider'), unixepoch())
-             ON CONFLICT(uid) DO NOTHING",
+             ON CONFLICT DO NOTHING",
         )?
         .execute(params![uid, manifest, storage_path, content_hash])?;
     if inserted == 0 {
-        let (saved_hash, saved_manifest): (String, String) = tx.query_row(
-            "SELECT content_hash, manifest_json FROM assets WHERE uid = ?1",
+        let (saved_uid, saved_hash, saved_manifest): (String, String, String) = tx.query_row(
+            "SELECT uid, content_hash, manifest_json FROM assets WHERE lower(uid) = lower(?1)",
             [&uid],
-            |r| Ok((r.get(0)?, r.get(1)?)),
+            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
         )?;
-        if saved_hash != content_hash
+        if saved_uid != uid
+            || saved_hash != content_hash
             || saved_manifest.replace("\r\n", "\n") != manifest.replace("\r\n", "\n")
         {
             return Err(DbError::VersionConflict(uid));

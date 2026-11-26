@@ -182,6 +182,9 @@ impl Package {
         let mut declared = HashSet::new();
         for f in &manifest.files {
             let name = f.path.as_str();
+            if !name.starts_with("files/") {
+                return Err(StoreError::Layout("清单 files 条目必须位于 files/ 目录内"));
+            }
             if !declared.insert(name) {
                 return Err(StoreError::Layout("清单重复声明了同一文件"));
             }
@@ -190,10 +193,28 @@ impl Package {
                 return Err(StoreError::FileHash(name.to_owned()));
             }
         }
-        if entries.iter().any(|(p, kind)| {
-            kind.is_some() && p.starts_with("files/") && !declared.contains(p.as_str())
-        }) {
-            return Err(StoreError::Layout("files/ 中有未登记摘要的文件"));
+        for (path, kind) in entries {
+            let allowed = match kind {
+                Some(_) => {
+                    matches!(
+                        path.as_str(),
+                        "asset.json" | "AGENT_GUIDE.md" | "dependencies.lock"
+                    ) || path.starts_with("previews/")
+                        || (path.starts_with("files/") && declared.contains(path.as_str()))
+                }
+                None => {
+                    matches!(path.as_str(), "previews" | "files")
+                        || path.starts_with("previews/")
+                        || path.starts_with("files/")
+                }
+            };
+            if !allowed {
+                return Err(StoreError::Layout(if path.starts_with("files/") {
+                    "files/ 中有未登记摘要的文件"
+                } else {
+                    "资产包包含标准结构外的未授权文件或目录"
+                }));
+            }
         }
         if matches!(
             manifest.form,

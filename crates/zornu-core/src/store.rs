@@ -162,7 +162,7 @@ impl AssetStore {
 
 fn indexed(db: &Connection, uid: &AssetUid) -> Result<bool> {
     Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM assets WHERE uid=?)",
+        "SELECT EXISTS(SELECT 1 FROM assets WHERE lower(uid)=lower(?))",
         [uid.as_str()],
         |r| r.get(0),
     )?)

@@ -59,12 +59,16 @@ impl AssetStore {
                         |r| r.get(0),
                     )
                     .optional()?;
-                let (Some(saved), true) = (saved, existing_directory(&path)?) else {
+                let exists_on_disk = existing_directory(&path)?;
+                let Some(saved) = saved else {
                     if &next == uid {
                         return Err(StoreError::MissingAsset(next));
                     }
                     continue;
                 };
+                if !exists_on_disk {
+                    return Err(StoreError::ContentConflict(next));
+                }
                 if !portable_uids.insert(next.as_str().to_lowercase()) {
                     return Err(StoreError::Layout("归档中的资产版本路径重名"));
                 }
@@ -251,10 +255,17 @@ fn runtime_present(requirement: &str, runtimes: &BTreeMap<String, Version>) -> b
         .find(|c: char| !(c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.')))
         .unwrap_or(req.len());
     let (name, constraint) = req.split_at(split);
-    runtimes.get(name).is_some_and(|v| {
-        constraint.trim().is_empty()
-            || VersionReq::parse(constraint.trim()).is_ok_and(|r| r.matches(v))
-    })
+    let constraint = constraint.trim();
+    let normalized = constraint
+        .strip_prefix("==")
+        .map(|rest| format!("={}", rest.trim_start()));
+    let spec = normalized.as_deref().unwrap_or(constraint);
+    runtimes
+        .iter()
+        .find(|(k, _)| k.eq_ignore_ascii_case(name))
+        .is_some_and(|(_, v)| {
+            spec.is_empty() || VersionReq::parse(spec).is_ok_and(|r| r.matches(v))
+        })
 }
 
 fn availability(

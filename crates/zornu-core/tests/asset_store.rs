@@ -105,7 +105,8 @@ fn transfers_transitive_dependencies_and_reports_destination_requirements() {
         match id {
             "root" => {
                 m["parent_uid"] = "missing-parent@1.0.0".into();
-                m["requirements"] = serde_json::json!({"runtimes":["node>=20"],"env_os":[]});
+                m["requirements"] =
+                    serde_json::json!({"runtimes":["Node>=20","uv==0.5.0"],"env_os":[]});
                 m["auth"] = serde_json::json!({"provider":"music","env_map":{"API_KEY":"ZORNU_CRED_API_KEY"}});
                 fs::write(
                     dir.join("dependencies.lock"),
@@ -129,6 +130,7 @@ fn transfers_transitive_dependencies_and_reports_destination_requirements() {
     let conn = db::open_in(&second).unwrap();
     let installed = BTreeMap::from([
         ("node".into(), semver::Version::new(22, 0, 0)),
+        ("uv".into(), semver::Version::new(0, 5, 0)),
         ("ffmpeg".into(), semver::Version::new(5, 1, 0)),
     ]);
     conn.execute_batch(
@@ -252,11 +254,43 @@ fn reopening_recovers_interrupted_publication_using_the_database_commit() {
     fs::create_dir_all(root.join("interrupted/1.0.0")).unwrap();
     fs::write(
         stage.join("publish.json"),
-        r#"[["0","committed@1.0.0"],["1","interrupted@1.0.0"]]"#,
+        r#"[["0","COMMITTED@1.0.0"],["1","interrupted@1.0.0"]]"#,
     )
     .unwrap();
     AssetStore::open_in(&home).unwrap();
     assert!(root.join("committed/1.0.0/asset.json").is_file());
     assert!(!root.join("interrupted").exists());
     assert!(!stage.exists());
+}
+
+#[test]
+fn allows_benign_3d_keys_and_rejects_unlisted_outside_files() {
+    let tmp = tempdir().unwrap();
+    let home = tmp.path().join("library");
+    let source = tmp.path().join("glb_pkg");
+    let mut manifest = package(&source, "biped-rig");
+    let glb_mock = b"glTF\x02\x00\x00\x00{\"key\":\"Character_Biped_Walk_01\",\"shape_key\":\"Mouth_Smile_Wide_Left\"}";
+    let glb_hash = blake3::hash(glb_mock).to_hex().to_string();
+    fs::write(source.join("files/clip.bin"), glb_mock).unwrap();
+    fs::write(
+        source.join("AGENT_GUIDE.md"),
+        "shape_key = \"Mouth_Smile_Wide_Left\"\nanimation_key = \"renders/cp04/playblast_v4.mp4\"\nconst apiKey = import.meta.env.VITE_PUBLIC_TOKEN_NAME;\n",
+    )
+    .unwrap();
+    manifest["files"][0]["blake3"] = glb_hash.into();
+    fs::write(source.join("asset.json"), manifest.to_string()).unwrap();
+
+    let mut store = AssetStore::open_in(&home).unwrap();
+    store.register(&source).unwrap();
+    let upper = tmp.path().join("upper");
+    package(&upper, "Biped-Rig");
+    assert!(store.register(&upper).is_err());
+
+    fs::write(source.join("stray.py"), "print('unlisted')").unwrap();
+    manifest["version"] = "1.0.1".into();
+    fs::write(source.join("asset.json"), manifest.to_string()).unwrap();
+    assert!(matches!(
+        store.register(&source),
+        Err(StoreError::Layout(_))
+    ));
 }

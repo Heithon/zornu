@@ -21,6 +21,7 @@ CREATE TABLE IF NOT EXISTS assets (
 
 CREATE INDEX idx_assets_filter ON assets(role, form, category, modality);
 CREATE INDEX idx_assets_role ON assets(role);           -- 单角色查询可按行号直接分页
+CREATE UNIQUE INDEX idx_assets_id_ver_nocase ON assets(id COLLATE NOCASE, version COLLATE NOCASE);
 
 -- 2. 标准分面标签词表与多对多关联表
 CREATE TABLE IF NOT EXISTS controlled_tags (
