@@ -5,26 +5,20 @@ use std::{
     path::Path,
 };
 
-use rusqlite::{Connection, OptionalExtension};
+use rusqlite::Connection;
 use semver::{Version, VersionReq};
 use tempfile::NamedTempFile;
 use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 use zornu_types::{AssetUid, ImportReport, PackageBundle, SafeRelPath};
 
 use super::{
-    AssetStore, METADATA_LIMIT, Result, StoreError, existing_directory,
+    AssetStore, METADATA_LIMIT, Result, StoreError, existing_directory, indexed_hash,
     package::{Package, Tree, snapshot},
     package_path, publish, scan,
 };
 
 const ENTRY_LIMIT: usize = 100_000;
 const EXPANDED_LIMIT: u64 = 256 << 30;
-
-fn indexed_hash(db: &Connection, uid: &AssetUid) -> rusqlite::Result<Option<String>> {
-    db.prepare_cached("SELECT content_hash FROM assets WHERE uid=?")?
-        .query_row([uid.as_str()], |r| r.get(0))
-        .optional()
-}
 
 fn account_bytes(remaining: &mut u64, size: u64) -> Result<()> {
     *remaining = remaining

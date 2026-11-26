@@ -9,7 +9,7 @@ use schemars::{JsonSchema, schema_for};
 use ts_rs::{TS, TypeVisitor};
 use zornu_types::{
     AssetManifest, AssetSummary, DependencyLock, FeedbackAnchor, ImportReport, PackageBundle,
-    ProjectManifest, TagFacet,
+    ProjectCopyStatus, ProjectManifest, TagFacet,
 };
 
 // Traverse ts-rs dependencies so nested types are exported automatically.
@@ -52,6 +52,7 @@ fn sync_contracts(check: bool) -> Result<()> {
     bindings.visit::<AssetSummary>();
     bindings.visit::<DependencyLock>();
     bindings.visit::<ImportReport>();
+    bindings.visit::<ProjectCopyStatus>();
     bindings.visit::<TagFacet>();
     bindings.visit::<ProjectManifest>();
     bindings.visit::<FeedbackAnchor>();

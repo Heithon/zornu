@@ -1,7 +1,7 @@
 //! 自包含资产包的验证、不可变存储和跨库分享。
 mod archive;
 mod package;
-mod scan;
+pub(crate) mod scan;
 
 use std::{
     fs,
@@ -9,7 +9,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use rusqlite::{Connection, TransactionBehavior};
+use rusqlite::{Connection, OptionalExtension, TransactionBehavior};
 use thiserror::Error;
 use zornu_types::{AssetUid, BoundaryError, PackageReceipt, SafeRelPath};
 
@@ -42,6 +42,10 @@ pub enum StoreError {
     ContentConflict(AssetUid),
     #[error("库中找不到资产 {0}")]
     MissingAsset(AssetUid),
+    #[error("项目资产操作冲突：{0}")]
+    ProjectConflict(&'static str),
+    #[error("目标 {0:?} 的项目副本已修改，请显式确认覆盖")]
+    LocalChanges(SafeRelPath),
 }
 
 impl From<serde_json::Error> for StoreError {
@@ -55,7 +59,13 @@ impl From<serde_json::Error> for StoreError {
 
 pub type Result<T> = std::result::Result<T, StoreError>;
 
-const METADATA_LIMIT: u64 = 16 << 20;
+pub(crate) fn indexed_hash(db: &Connection, uid: &AssetUid) -> rusqlite::Result<Option<String>> {
+    db.prepare_cached("SELECT content_hash FROM assets WHERE uid=?")?
+        .query_row([uid.as_str()], |r| r.get(0))
+        .optional()
+}
+
+pub(crate) const METADATA_LIMIT: u64 = 16 << 20;
 
 fn metadata_text(path: &Path) -> Result<String> {
     let mut text = String::new();
@@ -68,7 +78,7 @@ fn metadata_text(path: &Path) -> Result<String> {
     Ok(text)
 }
 
-fn plain_directory(path: &Path) -> Result<()> {
+pub(crate) fn plain_directory(path: &Path) -> Result<()> {
     let meta = fs::symlink_metadata(path)?;
     #[cfg(windows)]
     if std::os::windows::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
@@ -96,8 +106,8 @@ fn package_path(root: &Path, uid: &AssetUid) -> Result<PathBuf> {
 }
 
 pub struct AssetStore {
-    root: PathBuf,
-    db: Connection,
+    pub(crate) root: PathBuf,
+    pub(crate) db: Connection,
 }
 
 impl AssetStore {

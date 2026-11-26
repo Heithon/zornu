@@ -15,6 +15,26 @@ pub enum ProjectType {
     Hybrid,
 }
 
+/// 项目副本与复制时源摘要的对账结果。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum DriftStatus {
+    Clean,
+    Modified,
+    Missing,
+}
+
+/// 一次对账得到的项目副本状态，目录缺失时没有工作摘要。
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+pub struct ProjectCopyStatus {
+    pub uid: AssetUid,
+    pub copied_to: SafeRelPath,
+    pub source_hash: String,
+    #[ts(optional = nullable)]
+    pub working_hash: Option<String>,
+    pub drift_status: DriftStatus,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(tag = "state", rename_all = "lowercase")]
 pub enum ProjectAsset {

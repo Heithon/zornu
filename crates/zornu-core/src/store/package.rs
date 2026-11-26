@@ -5,10 +5,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use cap_std::{ambient_authority, fs::Dir};
-use zornu_types::{
-    AssetForm, AssetManifest, AssetUid, DependencyLock, PackageReceipt, SafeRelPath,
-};
+use crate::tree::{self, Entry};
+use zornu_types::{AssetForm, AssetManifest, AssetUid, DependencyLock, PackageReceipt};
 
 use super::{Result, StoreError, scan};
 
@@ -69,84 +67,24 @@ impl Tree {
         self.entries.insert(name.to_owned(), Some(hash));
         Ok(())
     }
-
-    fn digest(&self) -> String {
-        let mut hash = blake3::Hasher::new_derive_key("ZORNU package tree v1");
-        for (name, entry) in &self.entries {
-            hash.update(&[u8::from(entry.is_some())]);
-            hash.update(&(name.len() as u64).to_le_bytes());
-            hash.update(name.as_bytes());
-            if let Some(digest) = entry {
-                hash.update(digest.as_bytes());
-            }
-        }
-        hash.finalize().to_hex().to_string()
-    }
-}
-
-enum Entry {
-    Directory,
-    File(cap_std::fs::File, bool),
-}
-
-/// Each source is opened relative to its directory handle, beneath the selected root.
-fn walk(source: &Path, mut visit: impl FnMut(&str, Entry) -> Result<()>) -> Result<()> {
-    super::plain_directory(source)?;
-    let base = Dir::open_ambient_dir(source, ambient_authority())?;
-    let mut pending = vec![(base, String::new())];
-    while let Some((dir, prefix)) = pending.pop() {
-        for child in dir.entries()? {
-            let child = child?;
-            let name = child
-                .file_name()
-                .into_string()
-                .map_err(|_| StoreError::UnsafePath)?;
-            scan::check(name.as_bytes())?;
-            let rel: SafeRelPath = format!("{prefix}{name}").parse()?;
-            let rel = rel.as_str();
-            // A literal backslash in a Unix filename is not a portable directory separator.
-            if name.contains('\\') {
-                return Err(StoreError::UnsafePath);
-            }
-            let meta = dir.symlink_metadata(&name)?;
-            #[cfg(windows)]
-            if cap_std::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
-                return Err(StoreError::UnsafePath);
-            }
-            if meta.is_dir() {
-                visit(rel, Entry::Directory)?;
-                pending.push((dir.open_dir(&name)?, format!("{rel}/")));
-            } else if meta.is_file() {
-                #[cfg(unix)]
-                let executable = cap_std::fs::MetadataExt::mode(&meta) & 0o111 != 0;
-                #[cfg(not(unix))]
-                let executable = false;
-                visit(rel, Entry::File(dir.open(&name)?, executable))?;
-            } else {
-                return Err(StoreError::UnsafePath);
-            }
-        }
-    }
-    Ok(())
 }
 
 pub(super) fn snapshot(source: &Path, output: PathBuf) -> Result<Tree> {
     let mut tree = Tree::new(output)?;
-    walk(source, |rel, entry| match entry {
-        Entry::Directory => tree.directory(rel),
-        Entry::File(input, executable) => tree.file(rel, input, executable),
+    tree::walk(&tree::ambient(source)?, |rel, entry| {
+        scan::check(rel.as_bytes())?;
+        match entry {
+            Entry::Directory => tree.directory(rel),
+            Entry::File(input, executable) => tree.file(rel, input, executable),
+        }
     })?;
     Ok(tree)
 }
 
 pub(super) fn check_installed(source: &Path, package: &Package) -> Result<()> {
     let mut count = 0;
-    walk(source, |rel, entry| {
-        let digest = match entry {
-            Entry::Directory => None,
-            Entry::File(file, _) => Some(blake3::Hasher::new().update_reader(file)?.finalize()),
-        };
-        if package.tree.entries.get(rel) != Some(&digest) {
+    tree::walk(&tree::ambient(source)?, |rel, entry| {
+        if package.tree.entries.get(rel) != Some(&entry.content_hash()?) {
             return Err(StoreError::ContentConflict(package.receipt.uid.clone()));
         }
         count += 1;
@@ -235,7 +173,7 @@ impl Package {
         };
         let receipt = PackageReceipt {
             uid: format!("{}@{}", manifest.id, manifest.version).parse()?,
-            content_hash: tree.digest(),
+            content_hash: tree::digest(&tree.entries),
         };
         Ok(Self {
             tree,

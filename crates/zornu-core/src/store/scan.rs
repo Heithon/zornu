@@ -71,13 +71,13 @@ fn check_chunk(data: &[u8], end_of_input: bool) -> Result<()> {
     Ok(())
 }
 
-pub(super) fn check(data: &[u8]) -> Result<()> {
+pub(crate) fn check(data: &[u8]) -> Result<()> {
     check_chunk(data, true)
 }
 
 /// Inspect decoded text as well as its spelling on disk. Deserialize the original into the
 /// contract so duplicate fields cannot acquire different meanings in SQLite.
-pub(super) fn metadata<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
+pub(crate) fn metadata<T: DeserializeOwned>(raw: &[u8]) -> Result<T> {
     if raw.contains(&b'\\') {
         let value: serde_json::Value = serde_json::from_slice(raw)?;
         check(&serde_json::to_vec(&value)?)?;

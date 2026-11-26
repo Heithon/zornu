@@ -1,0 +1,198 @@
+use std::{
+    fs,
+    io::{self, Write},
+};
+
+use cap_std::fs::Dir;
+use rusqlite::{Connection, TransactionBehavior};
+use serde::{Deserialize, Serialize};
+use zornu_types::{ProjectCopyStatus, SafeRelPath};
+
+use super::{CopyPlan, Document, MANIFEST, Target, Workspace, create, exists};
+use crate::{
+    store::{Result, StoreError},
+    tree,
+};
+
+// Only the library owns the intent. Project files cannot nominate a directory for rollback.
+#[derive(Serialize, Deserialize)]
+struct Intent {
+    stage: String,
+    copy: Option<(SafeRelPath, String)>,
+}
+
+fn rename_new(from: &Dir, old: &str, to: &Dir, new: &str) -> io::Result<()> {
+    #[cfg(any(target_os = "linux", target_os = "android", target_vendor = "apple"))]
+    {
+        use rustix::fs::{RenameFlags, renameat_with};
+        Ok(renameat_with(from, old, to, new, RenameFlags::NOREPLACE)?)
+    }
+    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    {
+        // Windows refuses to replace an existing directory with a directory rename.
+        match to.symlink_metadata(new) {
+            Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e),
+        }
+        from.rename(old, to, new)
+    }
+}
+
+impl Workspace {
+    fn begin(&self, plan: Option<&CopyPlan<'_>>) -> Result<(Intent, Dir)> {
+        let mut marker = tempfile::Builder::new()
+            .prefix("checkout-")
+            .tempfile_in(self.journal_path.parent().expect("journal in store"))?;
+        let name = marker
+            .path()
+            .file_name()
+            .expect("temporary name")
+            .to_str()
+            .expect("ASCII temporary name");
+        let intent = Intent {
+            stage: name.to_owned(),
+            copy: plan.map(|p| (p.dest.clone(), p.hash.to_owned())),
+        };
+        serde_json::to_writer(&mut marker, &intent)?;
+        marker.flush()?;
+        marker.as_file().sync_all()?;
+        let name = intent.stage.as_str();
+        #[cfg(unix)]
+        {
+            use cap_std::fs::{DirBuilder, DirBuilderExt};
+            self.control
+                .create_dir_with(name, DirBuilder::new().mode(0o700))?;
+        }
+        #[cfg(not(unix))]
+        self.control.create_dir(name)?;
+        let stage = tree::child_dir(&self.control, name)?;
+        if let Err(e) = marker.persist_noclobber(&self.journal_path) {
+            self.control.remove_dir(&intent.stage)?;
+            return Err(e.error.into());
+        }
+        Ok((intent, stage))
+    }
+
+    fn finish(&self, intent: &Intent) -> Result<()> {
+        let name = intent.stage.as_str();
+        let done = format!("{name}.done");
+        if exists(&self.control, name)? {
+            rename_new(&self.control, name, &self.control, &done)?;
+        }
+        if exists(&self.control, &done)? {
+            self.control.remove_dir_all(&done)?;
+        }
+        fs::remove_file(&self.journal_path)?;
+        Ok(())
+    }
+
+    pub(in crate::checkout) fn recover(&self, db: &mut Connection) -> Result<()> {
+        let journal = match fs::File::open(&self.journal_path) {
+            Ok(f) => f,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        let intent: Intent = serde_json::from_reader(journal)?;
+        let name = intent.stage.as_str();
+        if !name
+            .strip_prefix("checkout-")
+            .is_some_and(|id| !id.is_empty() && id.bytes().all(|b| b.is_ascii_alphanumeric()))
+        {
+            return Err(StoreError::Layout("复制事务的临时目录名无效"));
+        }
+        if exists(&self.control, name)? {
+            let stage = tree::child_dir(&self.control, name)?;
+            if exists(&stage, "ready")? {
+                if !exists(&stage, "next")? {
+                    // The manifest rename committed the disk state. Rebuild the derived index.
+                    let doc = self.read()?;
+                    self.sync(db, &doc, &self.statuses(&doc)?)?;
+                } else if let Some((dest, hash)) = &intent.copy {
+                    if !exists(&stage, "copy")?
+                        && let Some(current) = self.copy_dir(dest)?
+                    {
+                        if tree::working_hash(&current)? != *hash {
+                            return Err(StoreError::ProjectConflict(
+                                "复制中断后目标又被修改，请先移开该目录以保留新改动，再重试",
+                            ));
+                        }
+                        drop(current);
+                        let (parent, leaf) = self.parent(dest, false)?;
+                        rename_new(&parent, leaf, &stage, "copy")?;
+                    }
+                    if exists(&stage, "old")? {
+                        let (parent, leaf) = self.parent(dest, true)?;
+                        rename_new(&stage, "old", &parent, leaf)?;
+                    }
+                }
+            }
+        }
+        self.finish(&intent)
+    }
+
+    pub(in crate::checkout) fn save(
+        &self,
+        db: &mut Connection,
+        doc: &Document,
+        plan: Option<&CopyPlan<'_>>,
+        states: &[ProjectCopyStatus],
+    ) -> Result<()> {
+        if plan.is_none() && !doc.changed {
+            return self.sync(db, doc, states);
+        }
+        let text = doc.encoded()?;
+        if text.len() as u64 > crate::store::METADATA_LIMIT {
+            return Err(StoreError::Layout("项目清单超过 16 MiB"));
+        }
+        let (intent, stage) = self.begin(plan)?;
+        let publish = (|| -> Result<()> {
+            if let Some(p) = plan {
+                stage.create_dir("copy")?;
+                let copy = tree::child_dir(&stage, "copy")?;
+                tree::copy_to(&p.source, &copy)?;
+                if tree::working_hash(&copy)? != p.hash {
+                    return Err(StoreError::ProjectConflict("资产库目录与索引摘要不符"));
+                }
+            }
+            create(&stage, "next", text.as_bytes())?;
+            // Retain the original manifest's access mode on replacement.
+            stage.set_permissions("next", self.dir.metadata(MANIFEST)?.permissions())?;
+            let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            self.index(&tx, doc, &text, states)?;
+            self.unchanged(doc)?;
+            create(&stage, "ready", b"")?;
+            if let Some(p) = plan {
+                let (parent, leaf) = self.parent(p.dest, true)?;
+                match p.target {
+                    Target::Vacant => {}
+                    Target::Empty | Target::Tracked => {
+                        drop(tree::child_dir(&parent, leaf)?);
+                        rename_new(&parent, leaf, &stage, "old")?;
+                        let old = tree::child_dir(&stage, "old")?;
+                        if matches!(p.target, Target::Empty)
+                            && old.entries()?.next().transpose()?.is_some()
+                        {
+                            return Err(StoreError::ProjectConflict(
+                                "复制期间目标目录出现了项目文件",
+                            ));
+                        }
+                    }
+                }
+                rename_new(&stage, "copy", &parent, leaf)?;
+            }
+            self.unchanged(doc)?;
+            stage.rename("next", &self.dir, MANIFEST)?;
+            tx.commit()?;
+            Ok(())
+        })();
+        drop(stage);
+        match publish {
+            Ok(()) => self.finish(&intent),
+            Err(e) => {
+                self.recover(db)?;
+                Err(e)
+            }
+        }
+    }
+}

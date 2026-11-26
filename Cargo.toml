@@ -18,11 +18,14 @@ publish = false
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
 blake3 = "1"
+cap-fs-ext = "4"
 cap-std = "4"
 clap = { version = "4", features = ["derive"] }
+reflink-copy = { version = "0.1.33", features = ["cap-std"] }
 regex = { version = "1", default-features = false, features = ["std", "perf"] }
 regex-lite = "0.1"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
+rustix = { version = "1", features = ["fs"] }
 rust-embed = { version = "8", features = ["debug-embed", "mime-guess"] }
 schemars = "1"
 semver = "1"

@@ -94,6 +94,8 @@ export type DeliverableItem = { "kind": "video", id: string, title: string, path
 
 export type DependencyLock = { assets?: Array<AssetUid>, runtimes?: Array<string>, };
 
+export type DriftStatus = "clean" | "modified" | "missing";
+
 export type Driver = "uv_script" | "blender_python" | "node_script" | "binary";
 
 export type Execution = { driver: Driver, entry: SafeRelPath, timeout_sec?: number | null, };
@@ -119,6 +121,8 @@ export type PackageReceipt = { uid: AssetUid, content_hash: string, };
 export type Parameter = { type: string, default: JsonValue, min?: number | null, max?: number | null, step?: number | null, unit?: string | null, };
 
 export type ProjectAsset = { "state": "pending", uid: AssetUid, note?: string | null, } | { "state": "copied", uid: AssetUid, copied_to: SafeRelPath, source_hash: string, note?: string | null, };
+
+export type ProjectCopyStatus = { uid: AssetUid, copied_to: SafeRelPath, source_hash: string, working_hash?: string | null, drift_status: DriftStatus, };
 
 export type ProjectEntry = { "kind": "file", id: string, label: string, target: SafeRelPath, } | { "kind": "command", id: string, label: string, command: string, url?: string | null, };
 

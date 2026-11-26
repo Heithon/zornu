@@ -24,6 +24,7 @@ _generated-guard:
 
 test-redteam: _generated-guard
     cargo test --locked -p zornu-core --test asset_store store_rejects_
+    cargo test --locked -p zornu-core --test checkout
 
 bench-search:
     cargo test --locked --release -p zornu-core --test asset_index mixed_search_10000 -- --ignored --exact --nocapture
