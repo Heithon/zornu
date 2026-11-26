@@ -20,7 +20,7 @@ test: _node-tests
     cargo test --locked --workspace --all-targets
 
 _node-tests:
-    node --test scripts/generated-guard.test.mjs scripts/credential-form.test.mjs
+    node --test scripts/generated-guard.test.mjs scripts/credential-form.test.mjs scripts/phase3-probes.test.mjs
 
 test-redteam: _node-tests
     cargo test --locked -p zornu-core --test asset_store store_rejects_
@@ -47,4 +47,4 @@ build-single: build-ui
     cargo build --locked -p zornu-cli --features embed-ui --release
 
 release: check test build-single
-    node --test scripts/single-binary.test.mjs scripts/phase2.test.mjs
+    node --test scripts/single-binary.test.mjs scripts/phase2.test.mjs scripts/phase3.test.mjs
