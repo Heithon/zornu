@@ -381,7 +381,7 @@ MCP Server 通过 `zornu mcp`（stdio）与 `http://127.0.0.1:<port>/mcp` 提供
 ### 5.6 版本静默检测与单二进制原地自更新（`zornu-core::updater`）
 
 1. **异步非阻塞版本探测**：服务启动或执行 `zornu update --check` 时，后台异步请求 `GET https://api.github.com/repos/Heithon/zornu/releases/latest`，使用 `semver` 比对 `tag_name` 与当前 `CARGO_PKG_VERSION`。结果写入 `~/.zornu/update_cache.json` 缓存 $12\text{ 小时}$ 避免触发 GitHub API 速率限制；离线、内网或超时均静默跳过（零阻塞启动），并支持在 `config.toml` 中配置 `check_updates = false` 关闭自动检查。
-2. 用户通过 CLI `zornu update` 或携带 `X-Zornu-UI: 1` 的本机 `POST /api/update/apply` 应用升级。按操作系统和 CPU 架构匹配发布包，Windows x86_64 的 GNU 与 MSVC 构建均选用 `zornu-x86_64-pc-windows-msvc.zip`，两个 macOS 架构及 Linux x86_64 各自选用发布工作流对应的 `.tar.gz`。依据 `SHA256SUMS.txt` 校验压缩包，在临时目录提取后通过 `self_replace` 替换运行中的可执行文件。
+2. 用户通过 CLI `zornu update` 或携带 `X-Zornu-UI: 1` 的本机 `POST /api/update/apply` 应用升级。按操作系统和 CPU 架构匹配发布包，Windows x86_64 的 GNU 与 MSVC 构建均选用 `zornu-x86_64-pc-windows-msvc.zip`，两个 macOS 架构及 Linux x86_64 各自选用发布工作流对应的 `.tar.gz`。依据 `SHA256SUMS.txt` 校验压缩包，在临时目录提取后通过 `self_replace` 替换运行中的可执行文件。工作台成功替换后，同一服务的 `GET /api/update` 和重复的 `POST /api/update/apply` 均返回 `applied`（已更新待重启），`current` 为运行中的版本，`latest` 为已安装版本。重启后按新进程版本比较。
 
 ---
 

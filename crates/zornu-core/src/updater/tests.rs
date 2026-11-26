@@ -152,6 +152,10 @@ async fn explicit_checks_use_fresh_cache_apply_refetches_and_rejects_tampering()
         UpdateState::Available
     );
     assert!(matches!(other.apply().await, Err(UpdateError::Checksum)));
+    assert_eq!(
+        other.check(false).await.unwrap().state,
+        UpdateState::Available
+    );
     assert_eq!(mock.requests.load(Ordering::SeqCst), 5);
     drop(mock);
     fs::remove_file(tmp.path().join("update_cache.json")).unwrap();
@@ -205,6 +209,8 @@ fn replaces_a_disposable_running_executable() {
             .unwrap()
             .success()
     );
+    // Only the first apply may fetch the release, checksum and archive.
+    assert_eq!(mock.requests.load(Ordering::SeqCst), 3);
     assert_eq!(fs::read(&exe).unwrap(), bytes);
     #[cfg(windows)]
     assert_eq!(
@@ -217,6 +223,16 @@ fn replaces_a_disposable_running_executable() {
     );
     #[cfg(unix)]
     assert!(Command::new(&exe).status().unwrap().success());
+
+    // A fresh service compares its own running build to the published version.
+    let mut restarted = Updater::with_source(tmp.path(), mock.url.clone()).unwrap();
+    restarted.current = Version::new(94, 2, 0);
+    let status = tokio::runtime::Runtime::new()
+        .unwrap()
+        .block_on(restarted.check(false))
+        .unwrap();
+    assert_eq!(status.state, UpdateState::Current);
+    assert_eq!(status.current, "94.2.0");
 }
 
 #[test]
@@ -232,13 +248,21 @@ fn replace_inside_temp_copy() {
             .starts_with("zornu-update-fixture")
     );
     let source = Url::parse(&std::env::var("ZORNU_TEST_RELEASE_SOURCE").unwrap()).unwrap();
-    let updater = Updater::with_source(expected.parent().unwrap(), source).unwrap();
-    let result = tokio::runtime::Runtime::new()
-        .unwrap()
-        .block_on(updater.apply());
-    if std::env::var_os("ZORNU_TEST_EXPECT_BUSY").is_some() {
-        assert!(matches!(result, Err(UpdateError::Busy)));
-    } else {
-        assert_eq!(result.unwrap().state, UpdateState::Applied);
-    }
+    let home = expected.parent().unwrap();
+    let updater = Updater::with_source(home, source).unwrap();
+    tokio::runtime::Runtime::new().unwrap().block_on(async {
+        let result = updater.apply().await;
+        if std::env::var_os("ZORNU_TEST_EXPECT_BUSY").is_some() {
+            assert!(matches!(result, Err(UpdateError::Busy)));
+            return;
+        }
+        let applied = result.unwrap();
+        assert_eq!(applied.state, UpdateState::Applied);
+        assert_eq!(applied.current, env!("CARGO_PKG_VERSION"));
+        assert_eq!(applied.latest.as_deref(), Some("94.2.0"));
+        fs::write(home.join("config.toml"), "check_updates = false\n").unwrap();
+        assert_eq!(updater.check(false).await.unwrap(), applied);
+        assert_eq!(updater.check(true).await.unwrap(), applied);
+        assert_eq!(updater.apply().await.unwrap(), applied);
+    });
 }

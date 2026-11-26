@@ -45,13 +45,16 @@ pub enum UpdateState {
     Offline,
     Current,
     Available,
+    /// 磁盘上的程序已替换，当前服务等待重启。
     Applied,
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct UpdateStatus {
     pub state: UpdateState,
+    /// 当前正在运行的程序版本，直至重启才会改变。
     pub current: String,
+    /// 查询到的发布版本。处于 applied 时为已安装、待重启的版本。
     #[ts(optional = nullable)]
     pub latest: Option<String>,
 }

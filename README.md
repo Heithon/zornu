@@ -56,7 +56,7 @@ zornu feedback ./film
 - `POST /api/projects/{id}/checkpoints/{cp}/feedback` 接收 multipart 字段 `item_id`、`anchor_json`、`note` 和成对可选的 `raw.png`、`marked.png`。返回的批注包含序号、锚点、项目相对路径及可供本机 Agent 打开的绝对路径。`mark_resolved` 作用于请求指定的项目及可选阶段。
 - `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range。项目清单的 `command` 项由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1`。
 - 连接器从标准输入读取参数 JSON，通过 `auth.env_map` 指定的 `ZORNU_CRED_*` 变量使用密钥，将产物写入 `ZORNU_OUTPUT_PATH`。运行成功后 ZORNU 将产物发布至调用方指定的项目相对路径。
-- `zornu update --check` 比较版本，`zornu update` 校验发布包的 SHA-256 后应用升级。在 `ZORNU_HOME/config.toml` 中设置 `check_updates = false` 可关闭启动时的后台检查。正常检查结果缓存 12 小时。
+- `zornu update --check` 比较版本，`zornu update` 校验发布包的 SHA-256 后应用升级。在 `ZORNU_HOME/config.toml` 中设置 `check_updates = false` 可关闭启动时的后台检查。正常检查结果缓存 12 小时。通过工作台成功升级后，服务会持续报告「已更新待重启」，重启后显示实际运行的新版本。
 
 ## 契约与质量门禁
 

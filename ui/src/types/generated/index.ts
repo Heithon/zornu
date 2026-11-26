@@ -246,6 +246,14 @@ export type ToolCall = { "name": "zornu_asset_search", "arguments": SearchReques
 
 export type UpdateState = "disabled" | "offline" | "current" | "available" | "applied";
 
-export type UpdateStatus = { state: UpdateState, current: string, latest?: string | null, };
+export type UpdateStatus = { state: UpdateState,
+/**
+ * 当前正在运行的程序版本，直至重启才会改变。
+ */
+current: string,
+/**
+ * 查询到的发布版本。处于 applied 时为已安装、待重启的版本。
+ */
+latest?: string | null, };
 
 export type VideoFrameRef = { frame: number, time_sec: number, };

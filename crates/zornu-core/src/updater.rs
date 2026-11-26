@@ -72,7 +72,8 @@ pub struct Updater {
     source: Url,
     current: Version,
     client: Client,
-    operation: Mutex<()>,
+    // Serialize installs and checks. A running service keeps its applied receipt until restart.
+    pending_restart: Mutex<Option<UpdateStatus>>,
 }
 
 impl Updater {
@@ -92,15 +93,18 @@ impl Updater {
             source,
             client,
             current: Version::parse(env!("CARGO_PKG_VERSION"))?,
-            operation: Mutex::new(()),
+            pending_restart: Mutex::new(None),
         })
     }
 
     pub async fn check(&self, automatic: bool) -> Result<UpdateStatus> {
+        let pending = self.pending_restart.lock().await;
+        if let Some(applied) = pending.as_ref() {
+            return Ok(applied.clone());
+        }
         if automatic && !self.enabled()? {
             return Ok(self.status(UpdateState::Disabled, None));
         }
-        let _operation = self.operation.lock().await;
         if let Some(cache) = self.cache()? {
             let now = now()?;
             if cache.checked_at <= now && now - cache.checked_at < TTL {
@@ -132,7 +136,10 @@ impl Updater {
     }
 
     pub async fn apply(&self) -> Result<UpdateStatus> {
-        let _operation = self.operation.lock().await;
+        let mut pending = self.pending_restart.lock().await;
+        if let Some(applied) = pending.as_ref() {
+            return Ok(applied.clone());
+        }
         fs::create_dir_all(&self.home)?;
         let lock = fs::File::options()
             .read(true)
@@ -178,6 +185,7 @@ impl Updater {
         }
         self_replace::self_replace(extracted)?;
         status.state = UpdateState::Applied;
+        *pending = Some(status.clone());
         Ok(status)
     }
 
