@@ -473,3 +473,16 @@ input {
     display: none;
   }
 }
+
+.credential-dialog {
+  width: min(30rem, 92vw);
+  padding: 0 0 14px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel-bg);
+  color: var(--ink);
+}
+
+.credential-dialog::backdrop { background: rgb(21 21 23 / 35%); }
+.credential-dialog iframe { display: block; width: 100%; height: min(23rem, 70vh); border: 0; }
+.credential-dialog form { display: flex; justify-content: flex-end; padding: 0 18px; }
