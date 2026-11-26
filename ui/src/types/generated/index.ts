@@ -76,7 +76,7 @@ files: Array<AssetFile>, };
 
 export type AssetRole = "material" | "template" | "skill" | "generator" | "controller" | "tool";
 
-export type AssetSummary = { id: string, version: string, name: string, role: AssetRole, form: AssetForm, category: Category, tags: Array<ControlledTag>, summary: string, };
+export type AssetSummary = { id: string, version: string, name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, tags: Array<ControlledTag>, summary: string, project_count: number, };
 
 export type AssetUid = `${string}@${string}`;
 

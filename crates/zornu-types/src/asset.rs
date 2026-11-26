@@ -68,9 +68,11 @@ pub struct AssetSummary {
     pub name: String,
     pub role: AssetRole,
     pub form: AssetForm,
+    pub modality: Modality,
     pub category: Category,
     pub tags: Vec<ControlledTag>,
     pub summary: String,
+    pub project_count: u32,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]

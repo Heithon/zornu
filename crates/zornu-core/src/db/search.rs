@@ -95,33 +95,45 @@ fn condition<T: Serialize>(
     Ok(Some(sql))
 }
 
-/// 关键词总是必选，分面之间按 match_mode 组合。分页按资产写入顺序排列。
+fn fts_match_expr(text: &str) -> Option<String> {
+    let terms: Vec<String> = text
+        .split_whitespace()
+        .map(|term| {
+            let (columns, phrase) = if term.chars().take(3).count() < 3 {
+                ("short_text", short_fts_text(term))
+            } else {
+                ("{id name summary tags_text}", term.to_owned())
+            };
+            format!("({columns} : \"{}\")", phrase.replace('"', "\"\""))
+        })
+        .collect();
+    if terms.is_empty() {
+        None
+    } else {
+        Some(terms.join(" AND "))
+    }
+}
+
+/// 关键词按空白切分后同时必选，分面之间按 match_mode 组合。分页按资产写入顺序排列。
 pub fn search(conn: &Connection, query: &AssetQuery) -> Result<Vec<AssetSummary>> {
     let mut sql = String::from(
         "SELECT json_object('id', a.id, 'version', a.version, 'name', a.name,
-                            'role', a.role, 'form', a.form, 'category', a.category,
-                            'summary', a.summary, 'tags', json((SELECT json_group_array(tag ORDER BY tag)
+                            'role', a.role, 'form', a.form, 'modality', a.modality,
+                            'category', a.category, 'summary', a.summary,
+                            'project_count', (SELECT count(DISTINCT project_id) FROM project_assets WHERE asset_uid = a.uid),
+                            'tags', json((SELECT json_group_array(tag ORDER BY tag)
                                 FROM asset_tags WHERE asset_uid = a.uid)))",
     );
     let mut predicates = Vec::new();
     let mut bindings = Vec::new();
-    let text = query.text.trim();
-    let order = if text.is_empty() {
+    let order = if let Some(fts_expr) = fts_match_expr(&query.text) {
+        sql.push_str(" FROM assets_fts JOIN assets a ON a.search_id = assets_fts.rowid");
+        predicates.push("assets_fts MATCH ?".to_owned());
+        bindings.push(Value::Text(fts_expr));
+        "assets_fts.rowid"
+    } else {
         sql.push_str(" FROM assets a");
         "a.search_id"
-    } else {
-        sql.push_str(" FROM assets_fts JOIN assets a ON a.search_id = assets_fts.rowid");
-        let (columns, phrase) = if text.chars().take(3).count() < 3 {
-            ("short_text", short_fts_text(text))
-        } else {
-            ("{name summary tags_text}", text.to_owned())
-        };
-        predicates.push("assets_fts MATCH ?".to_owned());
-        bindings.push(Value::Text(format!(
-            "{columns} : \"{}\"",
-            phrase.replace('"', "\"\"")
-        )));
-        "assets_fts.rowid"
     };
 
     let mut filters = Vec::new();

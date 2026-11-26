@@ -13,7 +13,7 @@ CREATE TABLE IF NOT EXISTS assets (
     manifest_json   TEXT NOT NULL,                     -- 完整 asset.json 原文
     storage_path    TEXT NOT NULL,                     -- 相对 ~/.zornu/store/ 路径
     content_hash    TEXT NOT NULL,                     -- 包内文件聚合 BLAKE3
-    parent_uid      TEXT REFERENCES assets(uid),       -- preset 关联的父资产或派生来源
+    parent_uid      TEXT,                              -- preset 关联的父资产或派生来源 "{id}@{version}"
     auth_provider   TEXT,                              -- connector 依赖的系统密钥服务标识
     created_at      INTEGER NOT NULL,
     UNIQUE(id, version)
@@ -52,6 +52,7 @@ END;
 -- 3. FTS5 全文索引。short_text 在相邻字符间插入空格，使一、二字也能生成 trigram。
 CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
     uid UNINDEXED,
+    id,
     name,
     summary,
     tags_text,
@@ -83,7 +84,7 @@ CREATE TABLE IF NOT EXISTS project_assets (
     updated_at      INTEGER NOT NULL,
     PRIMARY KEY (project_id, asset_uid, copied_to)
 );
-CREATE INDEX idx_project_assets_uid ON project_assets(asset_uid);
+CREATE INDEX idx_project_assets_uid ON project_assets(asset_uid, project_id);
 
 -- 6. 多模态精准批注表（与 <workspace_dir>/.zornu/feedback/ 双图文件联动）
 CREATE TABLE IF NOT EXISTS feedback_notes (

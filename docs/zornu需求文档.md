@@ -124,7 +124,7 @@ ZORNU 通过两个正交维度定义每一个资产：功能角色（Role）说�
 
 ### 4.2 三层渐进式上下文（Token Economy）
 
-* **L0 检索摘要层（约 $50 \sim 80\text{ Tokens}$/项）**：搜索仅返回 `id`、`version`、`name`、`role`、`form`、`category`、`tags` 与一句话 `summary`。
+* **L0 检索摘要层（约 $50 \sim 80\text{ Tokens}$/项）**：搜索仅返回 `id`、`version`、`name`、`role`、`form`、`modality`、`category`、`tags`、`project_count` 与一句话 `summary`。
 * **L1 契约规格层（约 $200 \sim 500\text{ Tokens}$）**：返回 `asset.json` 全文，供核对包围盒尺寸、轴向、骨骼节点名与运行要求。
 * **L2 适配执行层（按需读取）**：真正要把资产拷贝进项目编写胶水代码或执行工作流模板时，才读取 `AGENT_GUIDE.md`；二进制媒体全程在本地文件系统流转，不进大模型上下文。
 

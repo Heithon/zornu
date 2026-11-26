@@ -97,34 +97,39 @@ pub fn index_asset(conn: &mut Connection, manifest: &str, content_hash: &str) ->
     let uid = format!("{}@{}", asset.id, asset.version);
     let storage_path = format!("{}/{}", asset.id, asset.version);
     let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
-    let inserted = tx.prepare_cached(
-        "INSERT INTO assets(uid, id, version, name, role, form, modality, category, summary,
-                            manifest_json, storage_path, content_hash, parent_uid, auth_provider, created_at)
-         VALUES (?1, ?2->>'id', ?2->>'version', ?2->>'name', ?2->>'role', ?2->>'form',
-                 ?2->>'modality', ?2->>'category', ?2->>'summary', ?2, ?3, ?4,
-                 ?2->>'parent_uid', json_extract(?2, '$.auth.provider'), unixepoch())
-         ON CONFLICT(uid) DO NOTHING",
-    )?
-    .execute(params![uid, manifest, storage_path, content_hash])?;
+    let inserted = tx
+        .prepare_cached(
+            "INSERT INTO assets(uid, id, version, name, role, form, modality, category, summary,
+                                manifest_json, storage_path, content_hash, parent_uid, auth_provider, created_at)
+             VALUES (?1, ?2->>'id', ?2->>'version', ?2->>'name', ?2->>'role', ?2->>'form',
+                     ?2->>'modality', ?2->>'category', ?2->>'summary', ?2, ?3, ?4,
+                     ?2->>'parent_uid', json_extract(?2, '$.auth.provider'), unixepoch())
+             ON CONFLICT(uid) DO NOTHING",
+        )?
+        .execute(params![uid, manifest, storage_path, content_hash])?;
     if inserted == 0 {
-        let identical: bool = tx.query_row(
-            "SELECT content_hash = ?2 AND manifest_json = ?3 FROM assets WHERE uid = ?1",
-            params![uid, content_hash, manifest],
-            |r| r.get(0),
+        let (saved_hash, saved_manifest): (String, String) = tx.query_row(
+            "SELECT content_hash, manifest_json FROM assets WHERE uid = ?1",
+            [&uid],
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )?;
-        if !identical {
+        if saved_hash != content_hash
+            || saved_manifest.replace("\r\n", "\n") != manifest.replace("\r\n", "\n")
+        {
             return Err(DbError::VersionConflict(uid));
         }
     } else {
         let search_id = tx.last_insert_rowid();
+        let raw_tags = serde_json::to_string(&asset.tags)?;
         let tag_query = format!(
-            "SELECT json_group_array(tag), coalesce(group_concat(tag, ' '), '') FROM ({RESOLVE_TAGS})"
+            "WITH resolved AS ({RESOLVE_TAGS}),
+                  searchable AS (SELECT tag AS term FROM resolved UNION SELECT value AS term FROM json_each(?))
+             SELECT coalesce((SELECT json_group_array(tag) FROM resolved), '[]'),
+                    coalesce((SELECT group_concat(term, ' ') FROM searchable), '')"
         );
         let (tags, tags_text): (String, String) = tx
             .prepare_cached(&tag_query)?
-            .query_row([serde_json::to_string(&asset.tags)?], |r| {
-                Ok((r.get(0)?, r.get(1)?))
-            })?;
+            .query_row(params![raw_tags, raw_tags], |r| Ok((r.get(0)?, r.get(1)?)))?;
         tx.prepare_cached(
             "INSERT INTO controlled_tags(tag, facet)
              SELECT value, substr(value, 1, instr(value, ':') - 1) FROM json_each(?1) WHERE true
@@ -136,29 +141,39 @@ pub fn index_asset(conn: &mut Connection, manifest: &str, content_hash: &str) ->
         )?
         .execute(params![uid, tags])?;
         tx.prepare_cached(
-            "INSERT INTO assets_fts(rowid, uid, name, summary, tags_text, short_text)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+            "INSERT INTO assets_fts(rowid, uid, id, name, summary, tags_text, short_text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
         )?
         .execute(params![
             search_id,
             uid,
+            asset.id,
             asset.name,
             asset.summary,
             tags_text,
-            short_fts_text(&format!("{}\n{}\n{tags_text}", asset.name, asset.summary))
+            short_fts_text(&format!(
+                "{}\n{}\n{}\n{tags_text}",
+                asset.id, asset.name, asset.summary
+            ))
         ])?;
     }
     tx.commit()?;
     Ok(())
 }
 
-/// 列出标准词条，先按使用量再按名称排序。
-pub fn list_tags(conn: &Connection, facet: Option<TagFacet>) -> Result<Vec<ControlledTag>> {
+/// 列出分面标签词条（`builtin_only = true` 仅返回官方标准词表，否则包含当前库内已使用的扩展标签），先按使用量再按名称排序。
+pub fn list_tags(
+    conn: &Connection,
+    facet: Option<TagFacet>,
+    builtin_only: bool,
+) -> Result<Vec<ControlledTag>> {
     let facet = facet.map(|f| serde_json::to_string(&f)).transpose()?;
     let mut stmt = conn.prepare_cached(
-        "SELECT tag FROM controlled_tags WHERE ?1 IS NULL OR facet = json_extract(?1, '$')
+        "SELECT tag FROM controlled_tags
+         WHERE (?1 IS NULL OR facet = json_extract(?1, '$'))
+           AND (is_builtin = 1 OR (?2 = 0 AND usage_count > 0))
          ORDER BY usage_count DESC, tag",
     )?;
-    let rows = stmt.query_map([facet], |r| r.get::<_, String>(0))?;
+    let rows = stmt.query_map(params![facet, builtin_only], |r| r.get::<_, String>(0))?;
     rows.map(|row| Ok(ControlledTag::try_from(row?)?)).collect()
 }

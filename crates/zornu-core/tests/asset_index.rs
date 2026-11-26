@@ -49,6 +49,7 @@ fn indexing_is_atomic_idempotent_and_survives_reopening() {
     let mut db = open_in(home.path()).unwrap();
     let mut asset = connector();
     let uid = format!("{}@{}", asset.id, asset.version);
+    asset.parent_uid = Some("gen-missing-parent@2.1.0".parse().unwrap());
     asset.tags = tags(&["题材:日常跑车", "题材:交通载具", "风格:颗粒胶片"]);
     let mut document = serde_json::to_value(&asset).unwrap();
     document["x-editor"] = serde_json::json!("配乐工作台");
@@ -63,13 +64,13 @@ fn indexing_is_atomic_idempotent_and_survives_reopening() {
     assert!(index_asset(&mut db, &manifest, "content-a").is_err());
     assert!(search(&db, &AssetQuery::default()).unwrap().is_empty());
     assert!(
-        !list_tags(&db, Some(TagFacet::Style))
+        !list_tags(&db, Some(TagFacet::Style), false)
             .unwrap()
             .contains(&asset.tags[2])
     );
     db.execute_batch("DROP TRIGGER stop_index").unwrap();
     index_asset(&mut db, &manifest, "content-a").unwrap();
-    index_asset(&mut db, &manifest, "content-a").unwrap();
+    index_asset(&mut db, &manifest.replace('\n', "\r\n"), "content-a").unwrap();
     assert!(matches!(
         index_asset(&mut db, &manifest, "different"),
         Err(DbError::VersionConflict(_))
@@ -87,7 +88,7 @@ fn indexing_is_atomic_idempotent_and_survives_reopening() {
         .unwrap();
     assert_eq!(settings, ("wal".into(), 1, true, 5000));
     let query = AssetQuery {
-        text: "电子合成".into(),
+        text: "电子合成 日常跑车".into(),
         filters: vec![AssetFilter::Tags(Selection::Is(
             "题材:日常跑车".parse().unwrap(),
         ))],
@@ -95,7 +96,8 @@ fn indexing_is_atomic_idempotent_and_survives_reopening() {
     };
     let rows = search(&db, &query).unwrap();
     assert_eq!(rows.len(), 1);
-    assert_eq!(rows[0].name, asset.name);
+    assert_eq!(rows[0].modality, Modality::Audio);
+    assert_eq!(rows[0].project_count, 0);
     assert_eq!(rows[0].tags, tags(&["题材:交通载具", "风格:颗粒胶片"]));
     let saved: String = db
         .query_row(
@@ -105,22 +107,53 @@ fn indexing_is_atomic_idempotent_and_survives_reopening() {
         )
         .unwrap();
     assert_eq!(saved, manifest);
-    let usage: i64 = db
-        .query_row(
-            "SELECT usage_count FROM controlled_tags WHERE tag='题材:交通载具'",
-            [],
-            |r| r.get(0),
-        )
-        .unwrap();
-    assert_eq!(usage, 1);
-    let fts_rows: i64 = db
-        .query_row("SELECT count(*) FROM assets_fts", [], |r| r.get(0))
-        .unwrap();
-    assert_eq!(fts_rows, 1);
 }
 
 #[test]
-fn combines_literal_keywords_facets_and_cross_project_usage() {
+fn builtin_vocabulary_stays_clean_from_custom_asset_tags() {
+    let home = tempdir().unwrap();
+    let mut db = open_in(home.path()).unwrap();
+    let mut asset = connector();
+    let custom: ControlledTag = "风格:颗粒胶片".parse().unwrap();
+    asset.tags = vec!["题材:日常跑车".parse().unwrap(), custom.clone()];
+    index_fixture(&mut db, &asset, "hash-1");
+
+    assert!(
+        !list_tags(&db, Some(TagFacet::Style), true)
+            .unwrap()
+            .contains(&custom)
+    );
+    assert!(
+        list_tags(&db, Some(TagFacet::Style), false)
+            .unwrap()
+            .contains(&custom)
+    );
+    assert_eq!(
+        ids(
+            &db,
+            &AssetQuery {
+                text: "conn-synth".into(),
+                ..AssetQuery::default()
+            }
+        ),
+        [asset.id.clone()]
+    );
+
+    db.execute("DELETE FROM assets WHERE id = ?1", [&asset.id])
+        .unwrap();
+    assert!(
+        !list_tags(&db, Some(TagFacet::Style), false)
+            .unwrap()
+            .contains(&custom)
+    );
+    let fts_rows: i64 = db
+        .query_row("SELECT count(*) FROM assets_fts", [], |r| r.get(0))
+        .unwrap();
+    assert_eq!(fts_rows, 0);
+}
+
+#[test]
+fn combines_multi_term_keywords_facets_and_cross_project_usage() {
     use AssetFilter::{
         Category as ByCategory, Form, Modality as ByModality, ProjectUse, Role, Tags,
     };
@@ -165,7 +198,7 @@ fn combines_literal_keywords_facets_and_cross_project_usage() {
         ('game','b@1.0.0','copied','assets/b','hash',0);").unwrap();
 
     let mut q = AssetQuery {
-        text: "骑楼".into(),
+        text: "骑楼 雨夜".into(),
         filters: vec![
             Role(Is(AssetRole::Material)),
             Form(Any(vec![AssetForm::Kit, AssetForm::Solid])),
@@ -180,18 +213,25 @@ fn combines_literal_keywords_facets_and_cross_project_usage() {
         ..AssetQuery::default()
     };
     assert_eq!(ids(&db, &q), ["a"]);
+    q.text = "骑楼".into();
     q.filters = vec![
         ProjectUse(Is(false)),
         Tags(All(tags(&["题材:城市", "风格:写实"]))),
     ];
     q.match_mode = MatchMode::Any;
-    assert_eq!(ids(&db, &q), ["a", "b", "c"]);
+    let matched = search(&db, &q).unwrap();
+    let counts: Vec<(&str, u32)> = matched
+        .iter()
+        .map(|item| (item.id.as_str(), item.project_count))
+        .collect();
+    assert_eq!(counts, [("a", 1), ("b", 2), ("c", 0)]);
+
     q.filters = vec![ProjectUse(Is(false))];
     assert_eq!(ids(&db, &q), ["c"]);
     q.text = "%".into();
     q.filters.clear();
     assert_eq!(ids(&db, &q), ["a"]);
-    q.text = "骑楼外".into();
+    q.text = "骑楼外 城市".into();
     assert_eq!(ids(&db, &q), ["a"]);
 }
 
@@ -305,7 +345,13 @@ fn mixed_search_10000() {
         ..AssetQuery::default()
     };
     let mut slowest = Duration::ZERO;
-    for (term, count) in [("骑楼模", 50), ("骑楼", 50), ("巷", 0), ("", 50)] {
+    for (term, count) in [
+        ("骑楼模", 50),
+        ("骑楼 城市", 50),
+        ("骑楼", 50),
+        ("巷", 0),
+        ("", 50),
+    ] {
         query.text = term.into();
         assert_eq!(search(&db, &query).unwrap().len(), count);
         let mut times = Vec::with_capacity(100);
