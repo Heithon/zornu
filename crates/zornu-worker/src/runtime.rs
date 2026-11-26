@@ -52,7 +52,18 @@ pub fn probe() -> Result<BTreeMap<String, Version>> {
 fn parse_version(tool: &str, text: &str) -> Option<Version> {
     let mut words = text.lines().next()?.split_whitespace();
     let raw = match tool {
-        "ffmpeg" | "ffprobe" => words.nth(2)?,
+        "ffmpeg" | "ffprobe" => {
+            let packaged = words.nth(2)?;
+            // Debian/Ubuntu append their numeric package revision to the upstream version.
+            match packaged.split_once('-') {
+                Some((upstream, revision))
+                    if revision.starts_with(|c: char| c.is_ascii_digit()) =>
+                {
+                    upstream
+                }
+                _ => packaged,
+            }
+        }
         "blender" | "uv" => words.nth(1)?,
         _ => words.next()?,
     }
@@ -159,6 +170,45 @@ pub(crate) fn clean_env(command: &mut Command) {
     ] {
         if let Some(value) = env::var_os(key) {
             command.env(OsStr::new(key), value);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::parse_version;
+    use semver::{Version, VersionReq};
+
+    #[test]
+    fn ubuntu_ffmpeg_tools_match_their_upstream_version() {
+        let required = VersionReq::parse(">=6.1.1").unwrap();
+        for (tool, banner) in [
+            (
+                "ffprobe",
+                "ffprobe version 6.1.1-3ubuntu5 Copyright (c) 2007-2023 the FFmpeg developers",
+            ),
+            (
+                "ffmpeg",
+                "ffmpeg version 6.1.1-3ubuntu5 Copyright (c) 2000-2023 the FFmpeg developers",
+            ),
+        ] {
+            let version = parse_version(tool, banner).unwrap();
+            assert!(required.matches(&version), "{tool} reported {version}");
+            assert_eq!(version, Version::new(6, 1, 1));
+        }
+    }
+
+    #[test]
+    fn upstream_prereleases_keep_their_version_constraints() {
+        let stable = VersionReq::parse(">=1.2.0").unwrap();
+        for (tool, banner) in [
+            ("node", "v1.2.3-rc.1"),
+            ("uv", "uv 1.2.3-rc.1"),
+            ("ffmpeg", "ffmpeg version 1.2.3-rc.1"),
+        ] {
+            let version = parse_version(tool, banner).unwrap();
+            assert_eq!(version.pre.as_str(), "rc.1");
+            assert!(!stable.matches(&version));
         }
     }
 }
