@@ -27,9 +27,55 @@ pub(crate) fn rename_new(from: &Dir, old: &str, to: &Dir, new: &str) -> io::Resu
         use rustix::fs::{RenameFlags, renameat_with};
         Ok(renameat_with(from, old, to, new, RenameFlags::NOREPLACE)?)
     }
-    #[cfg(not(any(target_os = "linux", target_os = "android", target_vendor = "apple")))]
+    #[cfg(windows)]
     {
-        // Windows refuses to replace an existing directory with a directory rename.
+        use std::{
+            iter,
+            os::windows::{ffi::OsStrExt, io::AsRawHandle},
+        };
+        use windows_sys::Win32::Storage::FileSystem::{GetFinalPathNameByHandleW, MoveFileExW};
+
+        // cap-std keeps these parent directory handles open without share-delete.
+        // MoveFileEx with flags=0 atomically rejects both existing files and directories.
+        fn child(dir: &Dir, name: &str) -> io::Result<Vec<u16>> {
+            let handle = dir.as_raw_handle();
+            let need = unsafe { GetFinalPathNameByHandleW(handle, std::ptr::null_mut(), 0, 0) };
+            if need == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            let mut path = vec![0u16; need as usize];
+            let n = unsafe { GetFinalPathNameByHandleW(handle, path.as_mut_ptr(), need, 0) };
+            if n == 0 {
+                return Err(io::Error::last_os_error());
+            }
+            if n >= need {
+                return Err(io::ErrorKind::InvalidData.into());
+            }
+            path.truncate(n as usize);
+            if !path.ends_with(&[u16::from(b'\\')]) {
+                path.push(u16::from(b'\\'));
+            }
+            path.extend(
+                std::ffi::OsStr::new(name)
+                    .encode_wide()
+                    .chain(iter::once(0)),
+            );
+            Ok(path)
+        }
+        let old_name = child(from, old)?;
+        let new_name = child(to, new)?;
+        if unsafe { MoveFileExW(old_name.as_ptr(), new_name.as_ptr(), 0) } == 0 {
+            return Err(io::Error::last_os_error());
+        }
+        Ok(())
+    }
+    #[cfg(not(any(
+        target_os = "linux",
+        target_os = "android",
+        target_vendor = "apple",
+        windows
+    )))]
+    {
         match to.symlink_metadata(new) {
             Ok(_) => return Err(io::ErrorKind::AlreadyExists.into()),
             Err(e) if e.kind() == io::ErrorKind::NotFound => {}

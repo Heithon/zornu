@@ -1,4 +1,5 @@
 ALTER TABLE project_assets ADD COLUMN working_hash TEXT;
+UPDATE project_assets SET working_hash=source_hash WHERE drift_status='clean';
 CREATE UNIQUE INDEX feedback_sequence ON feedback_notes(project_id, checkpoint_id, seq_num);
 
 -- 同步进程和独立 CLI 都在业务写事务中发出事件，观察者从已提交的序列读取。

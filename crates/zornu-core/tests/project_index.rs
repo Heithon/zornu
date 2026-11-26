@@ -29,7 +29,8 @@ fn checkpoint(id: &str) -> Value {
 fn save(root: &Path, doc: &Value) {
     let mut tmp = NamedTempFile::new_in(root).unwrap();
     tmp.write_all(doc.to_string().as_bytes()).unwrap();
-    tmp.persist(root.join("zornu.json")).unwrap();
+    let pending = tmp.into_temp_path();
+    fs::rename(&pending, root.join("zornu.json")).unwrap();
 }
 fn fixture(root: &Path, id: &str) -> Value {
     fs::create_dir(root).unwrap();
@@ -69,7 +70,9 @@ fn registers_and_observes_two_projects_and_independent_writers() {
     let movie = tmp.path().join("movie");
     let game = tmp.path().join("game");
     let mut doc = fixture(&movie, "movie");
-    fixture(&game, "game");
+    let mut legacy = fixture(&game, "game");
+    legacy["checkpoints"][0]["id"] = json!("cp_04");
+    save(&game, &legacy);
     store.index_project(&movie, None, None).unwrap();
     store.index_project(&game, None, None).unwrap();
     let (tx, rx) = mpsc::channel();
@@ -98,6 +101,7 @@ fn registers_and_observes_two_projects_and_independent_writers() {
     let cp = independent
         .push_checkpoint(&game, "new", "delta", vec![], None)
         .unwrap();
+    assert_eq!(cp.code.as_deref(), Some("#05"));
     event(
         &rx,
         "game",
@@ -149,6 +153,12 @@ fn registers_and_observes_two_projects_and_independent_writers() {
         assert!(Instant::now() < deadline);
         thread::sleep(Duration::from_millis(20));
     }
+}
+
+#[test]
+fn initializing_a_project_preserves_its_identity_after_manifest_loss() {
+    let tmp = tempdir().unwrap();
+    let mut store = AssetStore::open_in(&tmp.path().join("library")).unwrap();
     let fresh = tmp.path().join("new");
     fs::create_dir(&fresh).unwrap();
     let generated = store.index_project(&fresh, Some("新工程"), None).unwrap();
@@ -161,6 +171,11 @@ fn registers_and_observes_two_projects_and_independent_writers() {
             .manifest
             .project_id
     );
+    fs::remove_file(fresh.join("zornu.json")).unwrap();
+    let missing = store.index_project(&fresh, None, None).unwrap();
+    assert_eq!(missing.dir_status, DirectoryStatus::Missing);
+    assert_eq!(missing.manifest.project_id, generated.manifest.project_id);
+    assert!(!fresh.join("zornu.json").exists());
 }
 
 #[test]
@@ -310,6 +325,74 @@ fn parallel_feedback_allocates_distinct_numbers() {
 }
 
 #[test]
+fn keeps_version_one_snapshots_and_copy_digests_during_migration() {
+    let tmp = tempdir().unwrap();
+    let original = rusqlite::Connection::open(tmp.path().join("zornu.db")).unwrap();
+    original
+        .execute_batch(include_str!("../migrations/0001_init.sql"))
+        .unwrap();
+    original.pragma_update(None, "user_version", 1).unwrap();
+    let manifest = json!({"name":"老工程","project_id":"movie","project_type":"video","summary":"",
+        "used_assets":[{"uid":"mat-x@1.0.0","copied_to":"art","source_hash":"old"}]});
+    original
+        .execute(
+            "INSERT INTO projects(id,name,project_type,workspace_dir,manifest_json,updated_at)
+        VALUES('movie','老工程','video','existing',?1,0)",
+            [manifest.to_string()],
+        )
+        .unwrap();
+    original.execute_batch("INSERT INTO project_assets(project_id,asset_uid,copied_to,state,source_hash,drift_status,updated_at)
+        VALUES('movie','mat-x@1.0.0','art','copied','old','clean',0)").unwrap();
+    drop(original);
+    let migrated = AssetStore::open_in(tmp.path())
+        .unwrap()
+        .project_by_id("movie")
+        .unwrap();
+    assert_eq!(migrated.manifest.name, "老工程");
+    assert_eq!(
+        migrated.asset_statuses[0].working_hash.as_deref(),
+        Some("old")
+    );
+}
+
+#[test]
+fn feedback_directory_links_never_write_outside_project() {
+    let tmp = tempdir().unwrap();
+    let root = tmp.path().join("film");
+    let home = tmp.path().join("library");
+    fixture(&root, "film");
+    let mut store = AssetStore::open_in(&home).unwrap();
+    store.index_project(&root, None, None).unwrap();
+    let link = root.join(".zornu/feedback");
+    let outside = tmp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink(&outside, &link).unwrap();
+    #[cfg(windows)]
+    {
+        use std::{os::windows::process::CommandExt, process::Command};
+        let status=Command::new("powershell.exe").args(["-NoProfile","-NonInteractive","-Command",
+            "$ErrorActionPreference='Stop'; New-Item -ItemType Junction -Path $env:ZORNU_LINK -Target $env:ZORNU_TARGET | Out-Null"])
+            .env("ZORNU_LINK",&link).env("ZORNU_TARGET",&outside).creation_flags(0x08000000).status().unwrap();
+        assert!(status.success());
+    }
+    assert!(
+        store
+            .add_feedback(
+                "film",
+                &"base".parse().unwrap(),
+                "img",
+                &pin(),
+                "note",
+                Some((PNG, PNG))
+            )
+            .is_err()
+    );
+    assert!(fs::read_dir(outside).unwrap().next().is_none());
+    assert!(store.pull_feedback("film", None, false).unwrap().is_empty());
+}
+
+#[test]
 #[ignore = "30-second mixed watcher, PNG and FTS stress gate; run with --ignored"]
 fn three_project_wal_torture() {
     let tmp = tempdir().unwrap();
@@ -354,12 +437,16 @@ fn three_project_wal_torture() {
                     next["checkpoints"][0]["id"] = json!(format!("cp_{pass:08}"));
                     // In-place saves exercise the other common editor path. Fixed-width
                     // snapshots avoid a truncate window while clients annotate the same item.
-                    fs::OpenOptions::new()
-                        .write(true)
-                        .open(root.join("zornu.json"))
-                        .unwrap()
-                        .write_all(next.to_string().as_bytes())
-                        .unwrap();
+                    if pass % 2 == 0 {
+                        save(root, &next);
+                    } else {
+                        fs::OpenOptions::new()
+                            .write(true)
+                            .open(root.join("zornu.json"))
+                            .unwrap()
+                            .write_all(next.to_string().as_bytes())
+                            .unwrap();
+                    }
                 }
                 thread::sleep(Duration::from_millis(40));
             }
