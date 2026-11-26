@@ -6,23 +6,22 @@ publish.workspace = true
 
 [dependencies]
 aho-corasick.workspace = true
+cap-fs-ext.workspace = true
+cap-std.workspace = true
 dunce.workspace = true
-serde.workspace = true
+semver.workspace = true
 serde_json.workspace = true
 thiserror.workspace = true
+tempfile.workspace = true
 tokio.workspace = true
 zeroize.workspace = true
 zornu-types.workspace = true
-zornu-core.workspace = true
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Security", "Win32_System_JobObjects", "Win32_System_Threading", "Win32_System_Diagnostics_ToolHelp"] }
 
 [target.'cfg(unix)'.dependencies]
 rustix.workspace = true
-
-[dev-dependencies]
-tempfile.workspace = true
 
 [lints]
 workspace = true

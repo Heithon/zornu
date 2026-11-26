@@ -60,6 +60,10 @@ fn sync_contracts(check: bool) -> Result<()> {
     bindings.visit::<zornu_types::ProjectSnapshot>();
     bindings.visit::<zornu_types::ProjectEvent>();
     bindings.visit::<zornu_types::FeedbackNote>();
+    bindings.visit::<zornu_types::CredentialReceipt>();
+    bindings.visit::<zornu_types::ConnectorReceipt>();
+    bindings.visit::<zornu_types::EntryReceipt>();
+    bindings.visit::<zornu_types::UpdateStatus>();
     let declarations = bindings.0.into_values().collect::<Vec<_>>().join("\n\n");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let artifacts = [

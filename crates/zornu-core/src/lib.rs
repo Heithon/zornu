@@ -6,3 +6,5 @@ pub mod feedback;
 pub mod indexer;
 pub mod store;
 mod tree;
+pub mod updater;
+pub mod vault;
