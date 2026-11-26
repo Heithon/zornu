@@ -98,6 +98,8 @@ export type Modality = "3d" | "2d" | "audio" | "video" | "code" | "doc";
 
 export type Parameter = { type: string, default: JsonValue, min?: number | null, max?: number | null, step?: number | null, unit?: string | null, };
 
+export type ProjectAsset = { "state": "pending", uid: string, note?: string | null, } | { "state": "copied", uid: string, copied_to: string, source_hash: string, note?: string | null, };
+
 export type ProjectEntry = { "kind": "file", id: string, label: string, target: string, } | { "kind": "command", id: string, label: string, command: string, url?: string | null, };
 
 export type ProjectManifest = {
@@ -122,9 +124,9 @@ project_type: ProjectType,
  */
 summary: string,
 /**
- * 通过物理复制引入到项目自有目录中的资产记录。
+ * 项目选定待复制或已物理复制到项目目录中的资产清单。
  */
-used_assets: Array<UsedAsset>,
+assets: Array<ProjectAsset>,
 /**
  * 仅在人工点击时触发的外部工程打开或启动入口。
  */
@@ -141,7 +143,5 @@ export type Requirements = { runtimes: Array<string>, env_os: Array<string>, };
 export type Shape2d = { "tool": "pin", x: number, y: number, } | { "tool": "rect", x: number, y: number, w: number, h: number, } | { "tool": "arrow", x1: number, y1: number, x2: number, y2: number, } | { "tool": "pen", points: Array<[number, number]>, } | { "tool": "eyedropper", x: number, y: number, hex: string, luminance_pct: number, } | { "tool": "ruler", x1: number, y1: number, x2: number, y2: number, pixel_len: number, frame_ratio_pct: number, };
 
 export type SpatialProfile = { unit_scale: number, up_axis: string, forward_axis: string, ground_offset: number, host_slots?: { [key in string]?: HostSlot } | null, };
-
-export type UsedAsset = { uid: string, copied_to: string, source_hash: string, note?: string | null, };
 
 export type VideoFrameRef = { frame: number, time_sec: number, };

@@ -2582,6 +2582,7 @@ const PROJECTS = [
       { id: 'e-blend', label: '打开主场景 .blend', icon: 'external-link', kind: 'file', cmd: 'blender scenes/rain_street_main.blend' }
     ],
     usedAssets: [
+      { assetId: 'tmpl-follow-cam', ver: '1.0', path: '', status: 'pending', note: '用户在工作台选入，待确认第 3 镜焦段后由 Agent 复制' },
       { assetId: 'tmpl-rain-chase-workflow', ver: '1.0', path: 'docs/workflow/', status: 'clean', note: '三镜短片组装与交片工作流模板' },
       { assetId: 'mat-biped-robot', ver: '1.2', path: 'assets/robot/', status: 'clean', note: '主角双足侦察机器人模型' },
       { assetId: 'preset-rainy-oldtown', ver: '1.0', path: 'assets/oldtown/', status: 'clean', note: '窄巷灯箱与湿冷雾气场景预设' },
@@ -3605,11 +3606,21 @@ function renderInspector(animate = false) {
           : `<button class="pill warn" onclick="openKeys()">未配置 · 点击填写</button>`}</dd>
       </div>` : ''}
       <div class="spec-row">
-        <dt>使用项目</dt>
+        <dt>目标项目</dt>
+        <dd style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
+          ${PROJECTS.map(p => `<button class="micro-tag" style="cursor:pointer;${p.id === state.activeProjId ? 'background:var(--card-sel-bg);border-color:var(--brand-border);color:var(--ink);font-weight:560;' : ''}" onclick="state.activeProjId='${p.id}';renderInspector()" title="切换『加入项目』的目标工程">${p.name}</button>`).join('')}
+        </dd>
+      </div>
+      <div class="spec-row">
+        <dt>关联状态</dt>
         <dd style="display:flex;gap:4px;flex-wrap:wrap;justify-content:flex-end;">
           ${usedProjs.length
-            ? usedProjs.map(p => `<button class="micro-tag" style="cursor:pointer" onclick="state.projRightTab='assets';openProject('${p.id}')">${p.name}</button>`).join('')
-            : '<span style="color:var(--ink-3)">暂未使用</span>'}
+            ? usedProjs.map(p => {
+                const rec = p.usedAssets.find(u => u.assetId === a.id);
+                const badge = rec?.status === 'pending' ? ' · 待复制' : ' · 已复制';
+                return `<button class="micro-tag" style="cursor:pointer" onclick="state.projRightTab='assets';openProject('${p.id}')">${p.name}${badge}</button>`;
+              }).join('')
+            : '<span style="color:var(--ink-3)">暂未关联项目</span>'}
         </dd>
       </div>
     </dl>`;
@@ -3624,17 +3635,77 @@ function renderInspector(animate = false) {
     scroll.classList.add('insp-anim');
   }
 
+  const targetProj = currentProject();
+  const inTarget = targetProj.usedAssets.find(u => u.assetId === a.id);
+  const shortProjName = targetProj.name.length > 7 ? targetProj.name.slice(0, 7) + '…' : targetProj.name;
+  let primaryBtnHtml = '';
+  if (!inTarget) {
+    primaryBtnHtml = `<button class="btn btn-primary" onclick="stageAssetToProject('${a.id}')" title="写入 ${targetProj.dir}/zornu.json 待复制清单，供 Agent 确认需求后物理复制">${lu('plus', 'lu-sm')}<span>加入「${shortProjName}」</span></button>`;
+  } else if (inTarget.status === 'pending') {
+    primaryBtnHtml = `<button class="btn btn-soft" style="flex:1" onclick="unstageAssetFromProject('${targetProj.id}', '${a.id}')" title="点击从 ${targetProj.name} 待复制清单中移出">${lu('check', 'lu-sm')}<span>已选入待复制 · 移出</span></button>`;
+  } else {
+    primaryBtnHtml = `<button class="btn btn-soft" style="flex:1" onclick="state.projRightTab='assets';openProject('${targetProj.id}')">${lu('folder-open', 'lu-sm')}<span>已复制到该项目 · 查看</span></button>`;
+  }
+
   foot.innerHTML = `
-    <button class="btn btn-primary" onclick="copyAssetRef('${a.id}')">${lu('copy', 'lu-sm')}<span>复制资产引用</span></button>
+    ${primaryBtnHtml}
+    <button class="btn btn-soft" onclick="copyAssetRef('${a.id}')" title="复制 @id@ver 引用文本">${lu('copy', 'lu-sm')}</button>
     ${keyItem && !keyItem.ok
-      ? `<button class="btn btn-soft" onclick="openKeys()">${lu('key-round', 'lu-sm')}<span>配置密钥</span></button>`
-      : `<button class="btn btn-soft" onclick="toast('已导出 ${a.id}@${a.ver}.zornu.zip')">${lu('archive', 'lu-sm')}<span>导出包</span></button>`}
+      ? `<button class="btn btn-soft" onclick="openKeys()">${lu('key-round', 'lu-sm')}<span>密钥</span></button>`
+      : `<button class="btn btn-soft" onclick="toast('已导出 ${a.id}@${a.ver}.zornu.zip')" title="导出 .zornu.zip">${lu('archive', 'lu-sm')}</button>`}
   `;
 
   requestAnimationFrame(() => {
     syncThumb(document.getElementById('inspSeg'));
     bindInspectorOrbit();
   });
+}
+
+function stageAssetToProject(assetId) {
+  const a = ASSETS.find(x => x.id === assetId);
+  const proj = currentProject();
+  if (!a || !proj) return;
+  if (!proj.usedAssets.some(u => u.assetId === assetId)) {
+    proj.usedAssets.unshift({
+      assetId: a.id,
+      ver: a.ver,
+      path: '',
+      status: 'pending',
+      note: '用户在工作台选入，待 Agent 确认需求后物理复制'
+    });
+  }
+  renderAssets();
+  renderInspector();
+  renderSidebarProjects();
+  toast(`已将「${a.name}」加入《${proj.name}》待复制清单`, '查看清单', `state.projRightTab='assets';openProject('${proj.id}')`);
+}
+
+function unstageAssetFromProject(projId, assetId) {
+  const proj = PROJECTS.find(p => p.id === projId);
+  const a = ASSETS.find(x => x.id === assetId);
+  if (!proj) return;
+  proj.usedAssets = proj.usedAssets.filter(u => !(u.assetId === assetId && u.status === 'pending'));
+  if (state.view === 'assets') {
+    renderAssets();
+    renderInspector();
+  } else {
+    renderProjectRightRail();
+  }
+  renderSidebarProjects();
+  toast(`已从《${proj.name}》待复制清单移出${a ? '「' + a.name + '」' : ''}`);
+}
+
+function simulateAgentCheckout(projId, assetId) {
+  const proj = PROJECTS.find(p => p.id === projId);
+  const rec = proj?.usedAssets.find(u => u.assetId === assetId);
+  const a = ASSETS.find(x => x.id === assetId);
+  if (!proj || !rec) return;
+  const subDir = a?.role === 'template' ? `docs/${assetId}/` : a?.role === 'controller' ? `scripts/${assetId}/` : `assets/${assetId}/`;
+  rec.status = 'clean';
+  rec.path = subDir;
+  rec.note = `Agent 已确认需求并物理复制至 ${subDir}`;
+  renderProjectRightRail();
+  toast(`Agent 已调用 checkout 将「${a ? a.name : assetId}」复制到 ${subDir}`);
 }
 
 function copyAssetRef(id) {
@@ -3698,11 +3769,12 @@ function renderProjectRightRail(animate = false) {
   const scroll = document.getElementById('inspScroll');
   const foot = document.getElementById('inspFoot');
 
+  const pendingCnt = proj.usedAssets.filter(u => u.status === 'pending').length;
   topLeft.innerHTML = `
     <div class="seg" id="projRightSeg" style="width:100%;display:grid;grid-template-columns:1fr 1fr;">
       <div class="seg-thumb"></div>
       <button class="seg-btn ${state.projRightTab === 'timeline' ? 'on' : ''}" style="justify-content:center" onclick="state.projRightTab='timeline';renderProjectRightRail()">阶段时间轴 (${proj.checkpoints.length})</button>
-      <button class="seg-btn ${state.projRightTab === 'assets' ? 'on' : ''}" style="justify-content:center" onclick="state.projRightTab='assets';renderProjectRightRail()">使用资产 (${proj.usedAssets.length})</button>
+      <button class="seg-btn ${state.projRightTab === 'assets' ? 'on' : ''}" style="justify-content:center" onclick="state.projRightTab='assets';renderProjectRightRail()">项目资产 (${proj.usedAssets.length}${pendingCnt ? ' · ' + pendingCnt + '待复制' : ''})</button>
     </div>
   `;
   topRight.innerHTML = '';
@@ -3777,21 +3849,28 @@ function renderProjectRightRail(animate = false) {
     html += `<div class="mounted-stack">
       ${proj.usedAssets.map(u => {
         const src = ASSETS.find(a => a.id === u.assetId);
+        const isPending = u.status === 'pending';
         const isMod = u.status === 'modified';
+        const statusPill = isPending
+          ? `<span class="pill info">待复制</span>`
+          : isMod
+            ? `<span class="pill warn">项目内已修改</span>`
+            : `<span class="pill ok">未修改</span>`;
         return `<div class="mounted-row" style="flex-direction:column;align-items:stretch;gap:6px;padding:9px 10px;">
           <div style="display:flex;align-items:center;gap:9px;">
             <div class="mini-sw" onclick="jumpToAssetInLib('${u.assetId}')" style="cursor:pointer"><canvas id="proj-asw-${u.assetId}"></canvas></div>
             <div style="flex:1;min-width:0;cursor:pointer;" onclick="jumpToAssetInLib('${u.assetId}')">
               <div style="font-weight:580;font-size:12px;color:var(--ink);">${src ? src.name : u.assetId} <span class="mono" style="color:var(--ink-3);font-weight:400;font-size:10.5px;">v${u.ver}</span></div>
-              <div class="mono" style="font-size:10.5px;color:var(--ink-3);">${u.path}</div>
+              <div class="mono" style="font-size:10.5px;color:var(--ink-3);">${isPending ? 'zornu.json · 等待 Agent 确认目录后复制' : u.path}</div>
             </div>
-            ${isMod
-              ? `<span class="pill warn">项目内已修改</span>`
-              : `<span class="pill ok">未修改</span>`}
+            ${statusPill}
           </div>
           <div style="font-size:11px;color:var(--ink-2);display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <span>${u.note}</span>
-            ${isMod ? `<button class="btn btn-soft btn-sm" style="height:22px;padding:0 7px;font-size:10.5px;" title="复制提示词让 Agent 将此修改版打包入库" onclick="copyPackModifiedPrompt('${proj.id}', '${u.assetId}')">${lu('copy', 'lu-sm')}<span>复制入库说明</span></button>` : ''}
+            ${isPending ? `<span style="display:inline-flex;gap:4px;flex-shrink:0;">
+              <button class="btn btn-soft btn-sm" style="height:22px;padding:0 7px;font-size:10.5px;" title="演示 Agent 确认需求后调用 zornu_asset_checkout 复制落盘" onclick="simulateAgentCheckout('${proj.id}', '${u.assetId}')">${lu('folder-open', 'lu-sm')}<span>模拟 Agent 复制</span></button>
+              <button class="icon-btn" style="width:22px;height:22px;" title="移出待复制清单" onclick="unstageAssetFromProject('${proj.id}', '${u.assetId}')">${lu('x', 'lu-sm')}</button>
+            </span>` : isMod ? `<button class="btn btn-soft btn-sm" style="height:22px;padding:0 7px;font-size:10.5px;flex-shrink:0;" title="复制提示词让 Agent 将此修改版打包入库" onclick="copyPackModifiedPrompt('${proj.id}', '${u.assetId}')">${lu('copy', 'lu-sm')}<span>复制入库说明</span></button>` : ''}
           </div>
         </div>`;
       }).join('')}

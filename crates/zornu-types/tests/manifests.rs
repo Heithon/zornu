@@ -3,8 +3,8 @@ use std::fmt::Debug;
 use serde::{Serialize, de::DeserializeOwned};
 use serde_json::{Value, json};
 use zornu_types::{
-    AssetForm, AssetManifest, AssetRole, DeliverableItem, FeedbackAnchor, ProjectManifest,
-    ProjectType, Shape2d, VideoFrameRef,
+    AssetForm, AssetManifest, AssetRole, DeliverableItem, FeedbackAnchor, ProjectAsset,
+    ProjectManifest, ProjectType, Shape2d, VideoFrameRef,
 };
 
 const DEV_SPEC: &str = include_str!("../../../docs/zornu开发文档.md");
@@ -38,7 +38,9 @@ fn connector_asset_from_the_dev_spec() {
 fn game_and_video_projects_from_both_specs() {
     let game: ProjectManifest = round_trip(example_after(DEV_SPEC, "### 4.2 "));
     assert_eq!(game.project_type, ProjectType::Game);
-    assert_eq!(game.used_assets.len(), 2);
+    assert_eq!(game.assets.len(), 3);
+    assert!(matches!(game.assets[0], ProjectAsset::Pending { .. }));
+    assert!(matches!(game.assets[1], ProjectAsset::Copied { .. }));
     assert_eq!(game.entries.len(), 2);
     assert_eq!(game.checkpoints[0].items.len(), 5);
     assert!(matches!(
@@ -48,7 +50,15 @@ fn game_and_video_projects_from_both_specs() {
 
     let film: ProjectManifest = round_trip(example_after(REQ_SPEC, "### 4.3 "));
     assert_eq!(film.project_type, ProjectType::Video);
-    assert_eq!(film.used_assets[0].uid, "tmpl-rain-chase-workflow@1.0.0");
+    assert_eq!(film.assets.len(), 4);
+    assert!(matches!(
+        &film.assets[0],
+        ProjectAsset::Pending { uid, .. } if uid == "tmpl-follow-cam@1.0.0"
+    ));
+    assert!(matches!(
+        &film.assets[1],
+        ProjectAsset::Copied { uid, .. } if uid == "tmpl-rain-chase-workflow@1.0.0"
+    ));
     assert_eq!(film.checkpoints[0].items.len(), 5);
 }
 

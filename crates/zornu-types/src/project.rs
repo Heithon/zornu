@@ -11,12 +11,22 @@ pub enum ProjectType {
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
-pub struct UsedAsset {
-    pub uid: String,
-    pub copied_to: String,
-    pub source_hash: String,
-    #[ts(optional = nullable)]
-    pub note: Option<String>,
+#[serde(tag = "state", rename_all = "lowercase")]
+pub enum ProjectAsset {
+    /// 用户在工作台或 Agent 预先选入项目清单、尚待确认目录并执行物理复制的资产。
+    Pending {
+        uid: String,
+        #[ts(optional = nullable)]
+        note: Option<String>,
+    },
+    /// 已由 Agent 调用 checkout 物理复制到项目自有目录并记录哈希快照的资产。
+    Copied {
+        uid: String,
+        copied_to: String,
+        source_hash: String,
+        #[ts(optional = nullable)]
+        note: Option<String>,
+    },
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
@@ -92,7 +102,7 @@ pub struct Checkpoint {
     pub items: Vec<DeliverableItem>,
 }
 
-/// 本地项目的索引信息、已复制资产记录、显式启动入口与阶段成果看板清单。
+/// 本地项目的索引信息、关联资产清单（含待复制与已复制）、显式启动入口与阶段成果看板清单。
 #[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct ProjectManifest {
     /// 编辑器使用的 JSON Schema 地址。
@@ -107,9 +117,9 @@ pub struct ProjectManifest {
     pub project_type: ProjectType,
     /// 项目目标与当前内容的一句话摘要。
     pub summary: String,
-    /// 通过物理复制引入到项目自有目录中的资产记录。
+    /// 项目选定待复制或已物理复制到项目目录中的资产清单。
     #[serde(default)]
-    pub used_assets: Vec<UsedAsset>,
+    pub assets: Vec<ProjectAsset>,
     /// 仅在人工点击时触发的外部工程打开或启动入口。
     #[serde(default)]
     pub entries: Vec<ProjectEntry>,

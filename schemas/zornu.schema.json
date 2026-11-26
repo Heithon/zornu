@@ -2,7 +2,7 @@
   "$id": "https://zornu.local/schemas/zornu.schema.json",
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "title": "ProjectManifest",
-  "description": "本地项目的索引信息、已复制资产记录、显式启动入口与阶段成果看板清单。",
+  "description": "本地项目的索引信息、关联资产清单（含待复制与已复制）、显式启动入口与阶段成果看板清单。",
   "type": "object",
   "properties": {
     "$schema": {
@@ -11,6 +11,14 @@
         "string",
         "null"
       ]
+    },
+    "assets": {
+      "description": "项目选定待复制或已物理复制到项目目录中的资产清单。",
+      "type": "array",
+      "default": [],
+      "items": {
+        "$ref": "#/$defs/ProjectAsset"
+      }
     },
     "checkpoints": {
       "description": "Agent 按阶段提交的多模态成果节点时间轴列表。",
@@ -43,14 +51,6 @@
     "summary": {
       "description": "项目目标与当前内容的一句话摘要。",
       "type": "string"
-    },
-    "used_assets": {
-      "description": "通过物理复制引入到项目自有目录中的资产记录。",
-      "type": "array",
-      "default": [],
-      "items": {
-        "$ref": "#/$defs/UsedAsset"
-      }
     }
   },
   "required": [
@@ -267,6 +267,64 @@
         }
       ]
     },
+    "ProjectAsset": {
+      "oneOf": [
+        {
+          "description": "用户在工作台或 Agent 预先选入项目清单、尚待确认目录并执行物理复制的资产。",
+          "type": "object",
+          "properties": {
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "state": {
+              "type": "string",
+              "const": "pending"
+            },
+            "uid": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "uid"
+          ]
+        },
+        {
+          "description": "已由 Agent 调用 checkout 物理复制到项目自有目录并记录哈希快照的资产。",
+          "type": "object",
+          "properties": {
+            "copied_to": {
+              "type": "string"
+            },
+            "note": {
+              "type": [
+                "string",
+                "null"
+              ]
+            },
+            "source_hash": {
+              "type": "string"
+            },
+            "state": {
+              "type": "string",
+              "const": "copied"
+            },
+            "uid": {
+              "type": "string"
+            }
+          },
+          "required": [
+            "state",
+            "uid",
+            "copied_to",
+            "source_hash"
+          ]
+        }
+      ]
+    },
     "ProjectEntry": {
       "oneOf": [
         {
@@ -331,31 +389,6 @@
         "video",
         "game",
         "hybrid"
-      ]
-    },
-    "UsedAsset": {
-      "type": "object",
-      "properties": {
-        "copied_to": {
-          "type": "string"
-        },
-        "note": {
-          "type": [
-            "string",
-            "null"
-          ]
-        },
-        "source_hash": {
-          "type": "string"
-        },
-        "uid": {
-          "type": "string"
-        }
-      },
-      "required": [
-        "uid",
-        "copied_to",
-        "source_hash"
       ]
     }
   }

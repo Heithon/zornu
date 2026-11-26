@@ -21,7 +21,7 @@ description: >-
 3. **隔离入库与导出还原验证**
    - 在同一隔离 `ZORNU_HOME` 命令内调用 `zornu register <folder>` 完成 BLAKE3 完整性校验与入库；将资产导出为 `.zornu.zip` 并在另一全新隔离目录导入，断言哈希与依赖检查一致。
 4. **双项目阶段看板与批注闭环联调（集成验收时执行）**
-   - 在临时外部项目目录调用 `zornu checkout` 物理复制工作流 `template` 与所需资产，核对项目 `zornu.json` 的 `used_assets` 与 `source_hash`。
+   - 在临时外部项目目录调用 `zornu checkout` 物理复制工作流 `template` 与所需资产，核对项目 `zornu.json` 的 `assets` 清单与 `source_hash`。
    - 调用 `zornu push` 追加包含视频、关键帧截图、音频、3D 模型或 Demo 入口的阶段节点 `checkpoint`，验证索引同步与看板刷新。
    - 提交多模态批注双图（`.zornu/feedback/<cp_id>/` 原图与带 `#N` 红框合成图 + `FeedbackAnchor`），验证 `zornu feedback` 拉取准确；修改项目内资产拷贝后验证识别 `modified` 状态并可重新打包注册为新版本。
 

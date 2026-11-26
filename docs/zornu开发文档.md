@@ -193,18 +193,19 @@ CREATE TABLE IF NOT EXISTS projects (
     updated_at           INTEGER NOT NULL
 );
 
--- 5. 项目已复制资产追踪表（支撑跨项目使用统计与本地修改检测）
-CREATE TABLE IF NOT EXISTS project_checkouts (
+-- 5. 项目关联资产追踪表（统一追踪工作台待复制选片与已物理复制资产的对账状态）
+CREATE TABLE IF NOT EXISTS project_assets (
     project_id      TEXT NOT NULL REFERENCES projects(id) ON DELETE CASCADE,
-    copied_to       TEXT NOT NULL,                     -- 项目内相对路径, 如 "scripts/vehicle/"
-    asset_uid       TEXT NOT NULL,                     -- 复制时的 "{id}@{version}"
-    source_hash     TEXT NOT NULL,                     -- 复制瞬间的目录聚合 BLAKE3
-    drift_status    TEXT NOT NULL DEFAULT 'clean' CHECK (drift_status IN ('clean', 'modified', 'missing')),
+    asset_uid       TEXT NOT NULL,                     -- "{id}@{version}"
+    copied_to       TEXT NOT NULL DEFAULT '',          -- pending 时为空串 ''，copied 时为项目内相对路径如 "scripts/vehicle/"
+    state           TEXT NOT NULL CHECK (state IN ('pending', 'copied')),
+    source_hash     TEXT,                              -- copied 瞬间的目录聚合 BLAKE3
+    drift_status    TEXT CHECK (drift_status IN ('clean', 'modified', 'missing')),
     note            TEXT,
-    checked_out_at  INTEGER NOT NULL,
-    PRIMARY KEY (project_id, copied_to)
+    updated_at      INTEGER NOT NULL,
+    PRIMARY KEY (project_id, asset_uid, copied_to)
 );
-CREATE INDEX idx_checkouts_asset ON project_checkouts(asset_uid);
+CREATE INDEX idx_project_assets_uid ON project_assets(asset_uid);
 
 -- 6. 多模态精准批注表（与 <workspace_dir>/.zornu/feedback/ 双图文件联动）
 CREATE TABLE IF NOT EXISTS feedback_notes (
@@ -278,14 +279,21 @@ CREATE TABLE IF NOT EXISTS credential_providers (
   "name": "雨夜街头躲避 Demo",
   "project_type": "game",
   "summary": "基于 Three.js 复用双足机器人与车辆控制器的街头闪避微游戏",
-  "used_assets": [
+  "assets": [
     {
+      "state": "pending",
+      "uid": "tmpl-follow-cam@1.0.0",
+      "note": "用户在工作台选入，待确认跟拍视角后复制"
+    },
+    {
+      "state": "copied",
       "uid": "mat-biped-robot@1.2.0",
       "copied_to": "public/models/robot",
       "source_hash": "4a7d1ed414474e4033ac29ccb8653d9b...",
       "note": "主角模型与侧闪骨骼动画"
     },
     {
+      "state": "copied",
       "uid": "ctrl-arcade-vehicle@1.0.0",
       "copied_to": "src/physics/vehicle",
       "source_hash": "7c4a8d09ca3762af61e59520943dc264...",
@@ -329,10 +337,11 @@ CREATE TABLE IF NOT EXISTS credential_providers (
 
 ## 5. 六大底层核心子系统实现细则
 
-### 5.1 资产物理复制、CoW 克隆与本地修改检测（`zornu-core::checkout`）
+### 5.1 项目选片挂单、物理复制与本地修改检测（`zornu-core::checkout`）
 
-1. **物理复制（`checkout_asset`）**：校验目标相对路径 `dest_rel: SafeRelPath` 不越界后，遍历 `~/.zornu/store/<id>/<ver>/`（排除内部缓存临时文件），对每个文件调用 `reflink_copy::reflink_or_copy(src, dst)` 复制至 `<workspace_dir>/<dest_rel>/`，并显式清除目标文件的只读位，确保 Agent 在项目工程中拥有完整读写修改权限。
-2. **哈希对账与保护**：计算拷贝后目录的聚合 `blake3` 作为 `source_hash` 同步写入 `zornu.json` 与 `project_checkouts` 表。当再次刷新项目时，重新计算目标目录 `working_hash`：若与 `source_hash` 不一致则标记 `drift_status = 'modified'`；此时若调用复制覆盖同目录，除非显式传入 `force_overwrite = true`，否则直接返回冲突提示以保护项目内的本地修改。
+1. **工作台选片挂单（`stage_asset` / `POST /api/projects/{id}/assets`）**：用户在网页工作台将资产「加入项目」时，仅向 `<workspace_dir>/zornu.json` 的 `assets` 数组追加（或移除）`{ state: "pending", uid, note }` 记录并同步 `project_assets` 表，不在此时猜测或创建项目业务子目录；Agent 调用 `zornu_project_index` 即可立即读取到用户选定的待复制清单。
+2. **确认后物理复制（`checkout_asset`）**：Agent 与用户确认目录方案并调用 `zornu_asset_checkout` 时，校验目标相对路径 `dest_rel: SafeRelPath` 不越界后，遍历 `~/.zornu/store/<id>/<ver>/` 调用 `reflink_copy::reflink_or_copy(src, dst)` 复制至 `<workspace_dir>/<dest_rel>/`，清除目标只读位供自由修改，并将 `zornu.json` 中同 `uid` 的 `pending` 记录原地升级为 `state = "copied"`。
+3. **哈希对账与保护**：计算拷贝后目录的聚合 `blake3` 作为 `source_hash` 同步写入 `zornu.json` 与 `project_assets` 表。再次刷新项目时重新计算目标目录 `working_hash`：若与 `source_hash` 不一致则标记 `drift_status = 'modified'`；此时若重复复制同目录，除非显式传入 `force_overwrite = true`，否则直接返回冲突提示以保护本地修改。
 
 ### 5.2 多项目索引监听、安全媒体流与受控入口托管（`indexer` & `launcher`）
 
@@ -363,8 +372,8 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 | `zornu_asset_inspect` | `zornu inspect` | `uid, level="L1"\|"L2"` | `L1` 返回 `asset.json`；`L2` 返回 `AGENT_GUIDE.md` 使用说明或工作流步骤 |
 | `zornu_tags_list` | `zornu tags` | `facet?` | 返回四维标准分面标签词表，供入库打标查表归并同义词 |
 | `zornu_asset_register` | `zornu register` | `folder_path` | 自包含结构校验、密钥静态扫描、BLAKE3 计算与打包入库（支持项目修改资产沉淀回库） |
-| `zornu_asset_checkout` | `zornu checkout` | `project_dir, asset_uid, dest_rel_path, note?, force?` | 物理复制（优先 CoW）资产至项目子目录，自动初始化/更新 `zornu.json` 并登记哈希 |
-| `zornu_project_index` | `zornu project` | `project_dir` | 将本地项目目录注册进工作台监听，返回项目状态与已复制资产 `clean/modified` 对账单 |
+| `zornu_asset_checkout` | `zornu checkout` | `project_dir, asset_uid, dest_rel_path, note?, force?` | 物理复制（优先 CoW）资产至项目子目录，将 `zornu.json` 中对应的 `pending` 项升级为 `copied` 并登记哈希 |
+| `zornu_project_index` | `zornu project` | `project_dir, name?, project_type?` | 初始化或注册本地项目目录进工作台监听，返回项目信息及 `pending`（待复制）与 `copied`（`clean/modified`）资产清单 |
 | `zornu_project_push` | `zornu push` | `project_dir, title, summary, items[], entries?` | 向 `zornu.json` 追加新阶段节点 `checkpoint`，通过 SSE 主动触发工作台刷新成果看板 |
 | `zornu_project_pull_feedback` | `zornu feedback` | `project_dir, checkpoint_id?, mark_resolved?` | 拉取用户在阶段看板标注的全部多模态精准反馈（含双图本地路径、帧号、坐标、Mesh 名） |
 | `zornu_connector_call` | `zornu call / cred` | `action="call"\|"cred_define"\|"cred_prompt", ...` | 供 Agent 隔离注入系统密钥调用云端 `connector` 输出媒体至项目目录，或唤起本机密钥录入 |
@@ -404,7 +413,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 2. **中全宽主舞台（`CenterStage`）**：
    * **`资产库`**：吸顶搜索框 + 纯色扁平 `+ 导入` + 9 维级联组合筛选栏 + 5 档密度滑杆与 `网格 / 高密列表` 切换。
    * **`项目阶段成果看板`**：顶栏常驻项目 `entries` 显式启动按钮（明文提示命令行）与非打断新节点到达胶囊；**上半区为单节点多模态交付物看板网格**（关键帧截图、Demo Link、音频、3D、视频小卡），**下半区为大画幅主预览与多模态精准批注工作台**（2D 矢量标号钉/框选/箭头/画笔/拾色/标尺、视频 `-1F/+1F` 逐帧步进与区间标记、音频波形区间拖拽、3D 表面射线部件打点、Demo 实时试玩与一键抓拍标注）。
-3. **右常驻上下文栏（`ContextInspector`，`368px` 宽）**：资产库下展示 3D 多视图视口、`规格信息`（含使用项目列表与点击跳转）、`使用说明`（`AGENT_GUIDE.md`）及 `复制资产引用` / `导出包` 按钮；项目看板下提供 **`阶段时间轴` | `使用资产`** 切换——默认展示**圆点竖线串联的阶段节点时间轴**与当前节点 **`#1..#K` 待修改批注列表**（点击跳回对应帧/坐标，底部一键复制或预览结构化修改指令），切至 `使用资产` 可查看已复制资产状态（`未修改` / `项目内已修改`）并复制沉淀入库说明。
+3. **右常驻上下文栏（`ContextInspector`，`368px` 宽）**：资产库下展示 3D 多视图视口、`规格信息`（含关联项目跳转）、`使用说明`（`AGENT_GUIDE.md`），底部提供 **`加入项目`**（写入目标项目 `zornu.json` 的 `pending` 待复制清单）、`复制引用` 与 `导出包`；项目看板下提供 **`阶段时间轴` | `项目资产`** 切换——默认展示**圆点竖线串联的阶段节点时间轴**与当前节点 **`#1..#K` 待修改批注列表**（点击跳回对应帧/坐标，底部一键复制或预览结构化修改指令），切至 `项目资产` 可查看资产状态（`待复制` / `未修改` / `项目内已修改`）并复制入库说明。
 
 ### 6.4 可用性与视觉门禁
 
@@ -478,7 +487,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 
 * **[P1-1] 实现资产、多项目阶段清单与多模态批注强类型契约（`zornu-types`）**
   * **前置依赖**：`P0-3`
-  * **核心内容**：完整定义五角色（含工作流 `template`）、五形态、六分类、四维标准分面标签枚举及边界 Newtype（`AssetUid`、`ControlledTag`、`SafeRelPath`、`NormalizedCoord`）；实现 `AssetManifest`、`ProjectManifest`（`used_assets`、`entries`、`checkpoints` 多模态 `DeliverableItem`）及 `FeedbackAnchor` 强类型枚举（覆盖 2D 框/箭/笔/钉/拾色/标尺、视频帧与时间段、音频区间、3D `Surface3d`），运行 `just gen-types` 同步全栈契约。
+  * **核心内容**：完整定义五角色（含工作流 `template`）、五形态、六分类、四维标准分面标签枚举及边界 Newtype（`AssetUid`、`ControlledTag`、`SafeRelPath`、`NormalizedCoord`）；实现 `AssetManifest`、`ProjectManifest`（`assets` 支持 `Pending/Copied` 双态、`entries`、`checkpoints` 多模态 `DeliverableItem`）及 `FeedbackAnchor` 强类型枚举（覆盖 2D 框/箭/笔/钉/拾色/标尺、视频帧与时间段、音频区间、3D `Surface3d`），运行 `just gen-types` 同步全栈契约。
   * **闭环验证**：五角色序列化往返测试、多模态批注枚举 JSON 往返测试及非法越界路径拦截单测全部通过。
 * **[P1-2] 实现 SQLite WAL 存储引擎与 9 维分面混合检索（`zornu-core::db`）**
   * **前置依赖**：`P1-1`
@@ -488,9 +497,9 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
   * **前置依赖**：`P1-2`
   * **核心内容**：校验标准包结构（`asset.json`、`AGENT_GUIDE.md`、`previews/`）与 `blake3` 文件完整性，集成正则 + 熵值静态扫描拦截硬编码密钥；实现 `.zornu.zip` 依赖连带打包导出与换机导入时的运行时/父资产/API 密钥配置缺项报告。
   * **闭环验证**：含外部路径或明文高熵密钥的资产包入库被精准拦截；跨目录导出导入哈希一致（对齐验收 **R1、R2**）。
-* **[P1-4] 实现资产物理复制、CoW 克隆与本地修改对账（`zornu-core::checkout`）**
+* **[P1-4] 实现项目选片挂单、物理复制与本地修改对账（`zornu-core::checkout`）**
   * **前置依赖**：`P1-3`
-  * **核心内容**：集成 `reflink-copy` 将资产包物理复制到外部项目目标子目录（清除只读锁供 Agent 自由修改），自动维护项目 `zornu.json` 的 `used_assets` 与 `project_checkouts` 表；实现 `working_hash` 与 `source_hash` 快速比对，识别 `clean`（未修改）与 `modified`（防误覆盖并支持打包沉淀回库）。
+  * **核心内容**：支持向项目 `zornu.json` 增删 `pending` 待复制选片记录；集成 `reflink-copy` 将资产包物理复制到外部项目目标子目录（清除只读锁供 Agent 自由修改），自动将 `pending` 升级为 `copied` 并同步维护 `project_assets` 表；实现 `working_hash` 与 `source_hash` 快速比对，识别 `clean`（未修改）与 `modified`（防误覆盖并支持打包沉淀回库）。
   * **闭环验证**：普通用户权限下完成跨项目复制、修改项目内拷贝文件后准确识别 `modified` 状态并阻止默认覆盖（对齐验收 **R3、R9**）。
 
 ---
@@ -545,11 +554,11 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
   * **闭环验证**：浅/深色切换自然，零渐变按钮与零 Emoji 门禁达标，外部更新 `zornu.json` 时左轨与顶栏实时响应。
 * **[P4-2] 开发资产库 9 维级联筛选器、5 档无级密度网格/高密列表与单窗导入**
   * **前置依赖**：`P4-1`
-  * **核心内容**：实现 `MultiDimFilterBar`（9 正交维度、`是/任一/同时含/排除` 算子与跨维秒搜）、5 档密度滑杆、`AssetCard` 悬停刮擦网格与 6 列 `AssetDenseTable` 列表切换；实现支持全局拖放、四视图旋转确认与内联密钥剥离保存的 `ImportSheet` 及纯浏览检视 `AssetInspector`（展示 `规格信息`、使用项目跳转、`使用说明` 与复制引用 / 导出包）。
-  * **闭环验证**：9 维组合筛选、5 档密度缩放与资产规格/使用说明检视流畅，无任何冗余运行入口（对齐验收 **R1**）。
+  * **核心内容**：实现 `MultiDimFilterBar`（9 正交维度、`是/任一/同时含/排除` 算子与跨维秒搜）、5 档密度滑杆、`AssetCard` 悬停刮擦网格与 6 列 `AssetDenseTable` 列表切换；实现支持全局拖放、四视图旋转确认与内联密钥剥离保存的 `ImportSheet` 及 `AssetInspector`（展示 `规格信息`、关联项目跳转、`使用说明`，支持一键将资产加入目标项目 `pending` 待复制清单、复制引用与导出包）。
+  * **闭环验证**：9 维组合筛选、5 档密度缩放、资产检视及加入项目待复制清单即时同步 `zornu.json`（对齐验收 **R1、R3**）。
 * **[P4-3] 开发项目阶段成果看板、右侧圆点时间轴与非打断主动刷新（`CheckpointBoard` & `CheckpointTimelineRail`）**
   * **前置依赖**：`P4-1`
-  * **核心内容**：严格对齐设计规范构建项目工作区——右栏顶部提供 `阶段时间轴 | 使用资产` 切换，默认渲染圆点竖线串联的阶段节点卡片（含星标里程碑、产物计数与批注角标）及本节点 `#1..#K` 批注列表，切至 `使用资产` 展示 `未修改 / 项目内已修改` 状态与 `复制入库说明`；顶栏渲染 `entries` 显式启动/停止按钮；当用户在查看历史旧节点期间收到 SSE `checkpoint_pushed` 时，以顶栏非打断胶囊提示切换。
+  * **核心内容**：严格对齐设计规范构建项目工作区——右栏顶部提供 `阶段时间轴 | 项目资产` 切换，默认渲染圆点竖线串联的阶段节点卡片（含星标里程碑、产物计数与批注角标）及本节点 `#1..#K` 批注列表，切至 `项目资产` 展示 `待复制 / 未修改 / 项目内已修改` 状态与 `复制入库说明`；顶栏渲染 `entries` 显式启动/停止按钮；当用户在查看历史旧节点期间收到 SSE `checkpoint_pushed` 时，以顶栏非打断胶囊提示切换。
   * **闭环验证**：多项目与多历史节点切换零延迟，主动推送在「跟随最新」与「回看历史」两种状态下交互符合预期（对齐验收 **R4、R6、R9**）。
 * **[P4-4] 开发图片与视频逐帧 2D 矢量批注及 `OffscreenCanvas` 双图合成引擎**
   * **前置依赖**：`P4-3`
