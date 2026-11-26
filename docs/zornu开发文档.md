@@ -131,12 +131,13 @@ zornu/
 
 ## 3. 数据库完整建表规范（SQLite DDL）
 
-文件位置：`crates/zornu-core/migrations/0001_init.sql`。每次建立连接必须优先执行：`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`。
+每个连接启用 WAL、`synchronous=NORMAL`、外键和 5000 毫秒忙等待，SQLite 页缓存按需使用，目标上限为 8 MiB。首次建库在进程间文件锁保护下切换 WAL，并在同一事务安装表结构和初始词表。下列为表与索引，完整迁移包含标签计数触发器及内置词条。[0001_init.sql](../crates/zornu-core/migrations/0001_init.sql)
 
 ```sql
 -- 1. 资产主表（六角色 x 五形态统一存储，工作流作为 role = 'template'、AI 技能规范作为 role = 'skill' 入库）
 CREATE TABLE IF NOT EXISTS assets (
-    uid             TEXT PRIMARY KEY,                  -- "{id}@{version}"
+    search_id       INTEGER PRIMARY KEY,               -- 与 FTS5 共享的稳定行号
+    uid             TEXT NOT NULL UNIQUE,              -- "{id}@{version}"
     id              TEXT NOT NULL,                     -- 语义 ID, 如 "tmpl-rain-chase-workflow"
     version         TEXT NOT NULL,                     -- SemVer, 如 "1.0.0"
     name            TEXT NOT NULL,
@@ -153,9 +154,8 @@ CREATE TABLE IF NOT EXISTS assets (
     created_at      INTEGER NOT NULL,
     UNIQUE(id, version)
 );
-
 CREATE INDEX idx_assets_filter ON assets(role, form, category, modality);
-CREATE INDEX idx_assets_id ON assets(id);
+CREATE INDEX idx_assets_role ON assets(role);           -- 单角色查询可按行号直接分页
 
 -- 2. 标准分面标签词表与多对多关联表
 CREATE TABLE IF NOT EXISTS controlled_tags (
@@ -170,14 +170,14 @@ CREATE TABLE IF NOT EXISTS asset_tags (
     tag             TEXT NOT NULL REFERENCES controlled_tags(tag) ON DELETE CASCADE,
     PRIMARY KEY (asset_uid, tag)
 );
-CREATE INDEX idx_asset_tags_tag ON asset_tags(tag);
-
--- 3. FTS5 全文检索引擎（trigram 分词支持中英文任意子串检索）
+CREATE INDEX idx_asset_tags_tag ON asset_tags(tag, asset_uid);
+CREATE TABLE tag_aliases (alias TEXT PRIMARY KEY, tag TEXT NOT NULL REFERENCES controlled_tags(tag) ON DELETE CASCADE);
+-- 3. FTS5 的 short_text 在相邻字符间插入空格，使一、二字也能生成 trigram。
 CREATE VIRTUAL TABLE IF NOT EXISTS assets_fts USING fts5(
     uid UNINDEXED,
     name,
     summary,
-    tags_text,
+    tags_text, short_text,
     tokenize = 'trigram'
 );
 
@@ -491,7 +491,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
   * **闭环验证**：六角色序列化往返测试、多模态批注枚举 JSON 往返测试及非法越界路径拦截单测全部通过。
 * **[P1-2] 实现 SQLite WAL 存储引擎与 9 维分面混合检索（`zornu-core::db`）**
   * **前置依赖**：`P1-1`
-  * **核心内容**：落地第 3 节 `0001_init.sql` 全部 7 张表与连接强制 `PRAGMA`；初始化内置标准标签词表与同义词归并逻辑；实现支持 `是 / 任一 / 同时含 / 排除` 算子、跨项目使用状态过滤及 `FTS5` (`trigram`) 全文匹配的毫秒级 L0 查询器。
+  * **核心内容**包括第 3 节的业务表、标签别名表与全文索引。入库时原子写入清单、标准标签和检索词。L0 搜索支持 `是 / 任一 / 同时含 / 排除`、跨项目使用状态（待复制或已复制）及中英文子串匹配。
   * **闭环验证**：$10,000$ 条资产规模下多维组合检索 $< 5\text{ ms}$，并发读写零 `SQLITE_BUSY`。
 * **[P1-3] 实现自包含资产包校验、密钥扫描与 `.zornu.zip` 迁移器（`zornu-core::store`）**
   * **前置依赖**：`P1-2`

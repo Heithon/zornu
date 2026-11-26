@@ -60,6 +60,19 @@ pub enum Category {
     Production,
 }
 
+/// 资产检索返回的 L0 摘要，标签已经归并到索引词表。
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AssetSummary {
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub role: AssetRole,
+    pub form: AssetForm,
+    pub category: Category,
+    pub tags: Vec<ControlledTag>,
+    pub summary: String,
+}
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct AssetFile {
     pub path: SafeRelPath,

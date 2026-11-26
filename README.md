@@ -2,7 +2,7 @@
 
 ZORNU 是面向创作者与 Agent 的本地优先数字创作资产库与多项目阶段成果审阅工作台。ZORNU 提供自包含标准资产（含作为 `template` 提供的多资产工作流方案），并通过索引外部项目目录中的 `zornu.json` 提供阶段性成果看板、多模态精准批注与显式启动入口。
 
-当前仓库已完成 **Phase 0 工程脚手架与同源契约管线** 和 **P1-1 资产、项目与多模态批注契约**。下一项是 P1-2 SQLite 存储与分面检索。
+当前已完成 Phase 0 工程脚手架、P1-1 数据契约和 **P1-2 SQLite 存储与九维分面检索**。`zornu_core::db` 提供资产索引和 L0 摘要查询。下一项是 P1-3 自包含资产包校验与 `.zornu.zip` 导入导出。
 
 ## 本地启动
 
@@ -29,7 +29,8 @@ just release
 
 - `just gen-types`：从 `crates/zornu-types` 单向导出 `schemas/asset.schema.json`、`schemas/zornu.schema.json` 与 `ui/src/types/generated/index.ts`。
 - `just check`：执行 Rust 格式、编译、严格反冗余 Clippy、契约零漂移检查及前端 TypeScript / ESLint 检查。
-- `just test`：对产品设计文档与工程架构文档中的 `asset.json` / `zornu.json` 实例及多模态批注锚点执行序列化往返验证，并运行生成目录写保护钩子回归（`.agents/hooks.json`）。
+- `just test` 验证文档清单和批注契约、生成目录写保护，以及临时数据库中的资产写入回滚、混合检索与 WAL 并发读写。
+- `just bench-search` 在临时数据库写入 10,000 个资产，用 release 构建测量关键词和分面组合查询。每组热查 100 次，输出中位数、P95 和最大耗时，单次耗时须低于 5 毫秒。
 - `just release`：通过全部检查与测试后构建单二进制发布程序 `target/release/zornu`（Windows 为 `zornu.exe`），并在独立临时目录完成冒烟验证。向远端推送 `v*` 版本标签时，`.github/workflows/release.yml` 会自动构建 Windows / macOS / Linux 单文件包与 `SHA256SUMS.txt` 并发布至 GitHub Releases，供后续 `zornu update` 检测拉取。
 
 ## 工作区结构

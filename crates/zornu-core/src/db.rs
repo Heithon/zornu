@@ -1,0 +1,164 @@
+//! SQLite 资产索引。每个调用方持有自己的连接，写事务同时维护资产、标签和全文索引。
+
+mod search;
+pub use search::{AssetFilter, AssetQuery, MatchMode, Selection, search};
+
+use std::{env, fs, path::Path, time::Duration};
+
+use rusqlite::{Connection, TransactionBehavior, params};
+use thiserror::Error;
+use zornu_types::{AssetManifest, BoundaryError, ControlledTag, TagFacet};
+
+#[derive(Debug, Error)]
+pub enum DbError {
+    #[error(transparent)]
+    Sqlite(#[from] rusqlite::Error),
+    #[error(transparent)]
+    Io(#[from] std::io::Error),
+    #[error(transparent)]
+    Json(#[from] serde_json::Error),
+    #[error(transparent)]
+    Tag(#[from] BoundaryError),
+    #[error("无法确定 ZORNU 数据目录")]
+    MissingHome,
+    #[error("数据库未启用 WAL，当前日志模式为 {0}")]
+    JournalMode(String),
+    #[error("不支持的 ZORNU 数据库版本 {0}")]
+    SchemaVersion(i64),
+    #[error("资产 {0} 的此版本已有不同的清单或内容")]
+    VersionConflict(String),
+}
+
+pub type Result<T> = std::result::Result<T, DbError>;
+
+/// 打开 ZORNU_HOME/zornu.db，默认数据目录为 ~/.zornu。
+pub fn open() -> Result<Connection> {
+    let home = match env::var_os("ZORNU_HOME") {
+        Some(path) if path.is_empty() => return Err(DbError::MissingHome),
+        Some(path) => path.into(),
+        None => env::home_dir().ok_or(DbError::MissingHome)?.join(".zornu"),
+    };
+    open_in(&home)
+}
+
+/// 在指定数据目录中打开连接，首次打开时原子安装迁移与内置标签。
+pub fn open_in(home: &Path) -> Result<Connection> {
+    fs::create_dir_all(home)?;
+    // Concurrent first openers can both hold a read lock while upgrading to WAL.
+    // SQLite skips its busy handler for that deadlock. Serialize setup across processes.
+    let setup = fs::File::options()
+        .read(true)
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .open(home.join("zornu.db.init.lock"))?;
+    setup.lock()?;
+    let mut conn = Connection::open(home.join("zornu.db"))?;
+    conn.busy_timeout(Duration::from_secs(5))?;
+    let mode: String = conn.query_row("PRAGMA journal_mode = WAL", [], |r| r.get(0))?;
+    if mode != "wal" {
+        return Err(DbError::JournalMode(mode));
+    }
+    // The mixed search working set includes manifest pages, tag links and FTS postings.
+    conn.execute_batch(
+        "PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA cache_size = -8192;",
+    )?;
+    match conn.query_row("PRAGMA user_version", [], |r| r.get::<_, i64>(0))? {
+        1 => {}
+        0 => {
+            let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+            tx.execute_batch(include_str!("../migrations/0001_init.sql"))?;
+            tx.pragma_update(None, "user_version", 1)?;
+            tx.commit()?;
+        }
+        other => return Err(DbError::SchemaVersion(other)),
+    }
+    Ok(conn)
+}
+
+// The parameter is a JSON array of facet-qualified tag strings.
+const RESOLVE_TAGS: &str = "SELECT DISTINCT coalesce(s.tag, j.value) AS tag
+    FROM json_each(?) AS j LEFT JOIN tag_aliases AS s ON s.alias = j.value";
+
+// “骑楼”编码为“ 骑 楼 ”，使单字和双字都可以用同一个 trigram 索引查找。
+fn short_fts_text(text: &str) -> String {
+    let mut spaced = String::with_capacity(text.len() * 2 + 1);
+    spaced.push(' ');
+    for ch in text.chars() {
+        spaced.push(ch);
+        spaced.push(' ');
+    }
+    spaced
+}
+
+/// 在导入边界解析 asset.json，保留清单原文。同一不可变版本的相同输入可重复提交。
+pub fn index_asset(conn: &mut Connection, manifest: &str, content_hash: &str) -> Result<()> {
+    let asset: AssetManifest = serde_json::from_str(manifest)?;
+    let uid = format!("{}@{}", asset.id, asset.version);
+    let storage_path = format!("{}/{}", asset.id, asset.version);
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let inserted = tx.prepare_cached(
+        "INSERT INTO assets(uid, id, version, name, role, form, modality, category, summary,
+                            manifest_json, storage_path, content_hash, parent_uid, auth_provider, created_at)
+         VALUES (?1, ?2->>'id', ?2->>'version', ?2->>'name', ?2->>'role', ?2->>'form',
+                 ?2->>'modality', ?2->>'category', ?2->>'summary', ?2, ?3, ?4,
+                 ?2->>'parent_uid', json_extract(?2, '$.auth.provider'), unixepoch())
+         ON CONFLICT(uid) DO NOTHING",
+    )?
+    .execute(params![uid, manifest, storage_path, content_hash])?;
+    if inserted == 0 {
+        let identical: bool = tx.query_row(
+            "SELECT content_hash = ?2 AND manifest_json = ?3 FROM assets WHERE uid = ?1",
+            params![uid, content_hash, manifest],
+            |r| r.get(0),
+        )?;
+        if !identical {
+            return Err(DbError::VersionConflict(uid));
+        }
+    } else {
+        let search_id = tx.last_insert_rowid();
+        let tag_query = format!(
+            "SELECT json_group_array(tag), coalesce(group_concat(tag, ' '), '') FROM ({RESOLVE_TAGS})"
+        );
+        let (tags, tags_text): (String, String) = tx
+            .prepare_cached(&tag_query)?
+            .query_row([serde_json::to_string(&asset.tags)?], |r| {
+                Ok((r.get(0)?, r.get(1)?))
+            })?;
+        tx.prepare_cached(
+            "INSERT INTO controlled_tags(tag, facet)
+             SELECT value, substr(value, 1, instr(value, ':') - 1) FROM json_each(?1) WHERE true
+             ON CONFLICT(tag) DO NOTHING",
+        )?
+        .execute([&tags])?;
+        tx.prepare_cached(
+            "INSERT INTO asset_tags(asset_uid, tag) SELECT ?1, value FROM json_each(?2)",
+        )?
+        .execute(params![uid, tags])?;
+        tx.prepare_cached(
+            "INSERT INTO assets_fts(rowid, uid, name, summary, tags_text, short_text)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+        )?
+        .execute(params![
+            search_id,
+            uid,
+            asset.name,
+            asset.summary,
+            tags_text,
+            short_fts_text(&format!("{}\n{}\n{tags_text}", asset.name, asset.summary))
+        ])?;
+    }
+    tx.commit()?;
+    Ok(())
+}
+
+/// 列出标准词条，先按使用量再按名称排序。
+pub fn list_tags(conn: &Connection, facet: Option<TagFacet>) -> Result<Vec<ControlledTag>> {
+    let facet = facet.map(|f| serde_json::to_string(&f)).transpose()?;
+    let mut stmt = conn.prepare_cached(
+        "SELECT tag FROM controlled_tags WHERE ?1 IS NULL OR facet = json_extract(?1, '$')
+         ORDER BY usage_count DESC, tag",
+    )?;
+    let rows = stmt.query_map([facet], |r| r.get::<_, String>(0))?;
+    rows.map(|row| Ok(ControlledTag::try_from(row?)?)).collect()
+}

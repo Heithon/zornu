@@ -22,6 +22,9 @@ test: test-redteam
 test-redteam:
     node --test scripts/generated-guard.test.mjs
 
+bench-search:
+    cargo test --locked --release -p zornu-core --test asset_index mixed_search_10000 -- --ignored --exact --nocapture
+
 dev:
     pnpm --dir ui dev
 
