@@ -120,7 +120,7 @@ ZORNU 通过两个正交维度定义每一个资产：功能角色（Role）说�
 | `AGENT_GUIDE.md` | 必需 | 专为 Agent 撰写的实操手册：坐标系对齐代码、工作流步骤、接口插槽或避坑说明 |
 | `files/` | 按形态 | 存放实际模型、贴图、音频、脚本或组件零件（纯文档 `blueprint` 可为空） |
 | `previews/` | 必需 | 供人类浏览的缩略图、试听波形及带坐标轴标尺的多视角特征图 |
-| `dependencies.lock` | 按需 | 锁定的关联父资产或配套模板引用 `ID@版本` 及宿主运行时要求 |
+| `dependencies.lock` | 按需 | JSON 对象。`assets` 锁定配套资产版本，`runtimes` 列出宿主运行时要求，例如 `{"assets":["kit-city@1.2.0"],"runtimes":["ffmpeg>=6.0"]}`。`asset.json` 中的 `parent_uid` 也参与依赖打包。 |
 
 ### 4.2 三层渐进式上下文（Token Economy）
 

@@ -92,6 +92,8 @@ export type ControlledTag = `${TagFacet}:${string}`;
 
 export type DeliverableItem = { "kind": "video", id: string, title: string, path: SafeRelPath, fps?: number | null, duration_sec?: number | null, } | { "kind": "image", id: string, title: string, path: SafeRelPath, width?: number | null, height?: number | null, } | { "kind": "audio", id: string, title: string, path: SafeRelPath, duration_sec?: number | null, } | { "kind": "3d", id: string, title: string, path: SafeRelPath, } | { "kind": "link", id: string, title: string, url: string, entry_id?: string | null, };
 
+export type DependencyLock = { assets?: Array<AssetUid>, runtimes?: Array<string>, };
+
 export type Driver = "uv_script" | "blender_python" | "node_script" | "binary";
 
 export type Execution = { driver: Driver, entry: SafeRelPath, timeout_sec?: number | null, };
@@ -102,11 +104,17 @@ export type HexColor = `#${string}`;
 
 export type HostSlot = string | Array<string>;
 
+export type ImportReport = { bundle: PackageBundle, missing_assets: Array<AssetUid>, missing_runtimes: Array<string>, missing_providers: Array<string>, };
+
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]?: JsonValue } | null;
 
 export type Modality = "3d" | "2d" | "audio" | "video" | "code" | "doc";
 
 export type NormalizedCoord = number;
+
+export type PackageBundle = { root: AssetUid, packages: Array<PackageReceipt>, };
+
+export type PackageReceipt = { uid: AssetUid, content_hash: string, };
 
 export type Parameter = { type: string, default: JsonValue, min?: number | null, max?: number | null, step?: number | null, unit?: string | null, };
 

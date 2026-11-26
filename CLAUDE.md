@@ -47,7 +47,7 @@ ZORNU 是本地优先的数字创作资产工作台。以自包含资产包供�
 | 命令 | 作用 |
 | --- | --- |
 | `just setup` / `just dev` | 安装锁定的前端依赖 / 启动 Vite |
-| `just gen-types` | 从 Rust 刷新两份 Schema 与 TS 声明 |
+| `just gen-types` | 从 Rust 刷新资产、项目、依赖锁和分享包 Schema 与 TS 声明 |
 | `just check` / `just test` | 格式、编译、Clippy、契约漂移、TS/ESLint / 工作区测试 |
 | `just test-redteam` | 运行当前已实现的写入边界回归 |
 | `just serve` / `just build-single` | 启动内嵌工作台 / 构建单文件发布程序 |

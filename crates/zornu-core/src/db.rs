@@ -3,7 +3,11 @@
 mod search;
 pub use search::{AssetFilter, AssetQuery, MatchMode, Selection, search};
 
-use std::{env, fs, path::Path, time::Duration};
+use std::{
+    env, fs,
+    path::{Path, PathBuf},
+    time::Duration,
+};
 
 use rusqlite::{Connection, TransactionBehavior, params};
 use thiserror::Error;
@@ -33,12 +37,15 @@ pub type Result<T> = std::result::Result<T, DbError>;
 
 /// 打开 ZORNU_HOME/zornu.db，默认数据目录为 ~/.zornu。
 pub fn open() -> Result<Connection> {
-    let home = match env::var_os("ZORNU_HOME") {
-        Some(path) if path.is_empty() => return Err(DbError::MissingHome),
-        Some(path) => path.into(),
-        None => env::home_dir().ok_or(DbError::MissingHome)?.join(".zornu"),
-    };
-    open_in(&home)
+    open_in(&data_home()?)
+}
+
+pub(crate) fn data_home() -> Result<PathBuf> {
+    match env::var_os("ZORNU_HOME") {
+        Some(path) if path.is_empty() => Err(DbError::MissingHome),
+        Some(path) => Ok(path.into()),
+        None => Ok(env::home_dir().ok_or(DbError::MissingHome)?.join(".zornu")),
+    }
 }
 
 /// 在指定数据目录中打开连接，首次打开时原子安装迁移与内置标签。
@@ -94,9 +101,20 @@ fn short_fts_text(text: &str) -> String {
 /// 在导入边界解析 asset.json，保留清单原文。同一不可变版本的相同输入可重复提交。
 pub fn index_asset(conn: &mut Connection, manifest: &str, content_hash: &str) -> Result<()> {
     let asset: AssetManifest = serde_json::from_str(manifest)?;
+    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    index_manifest(&tx, &asset, manifest, content_hash)?;
+    tx.commit()?;
+    Ok(())
+}
+
+pub(crate) fn index_manifest(
+    tx: &rusqlite::Transaction<'_>,
+    asset: &AssetManifest,
+    manifest: &str,
+    content_hash: &str,
+) -> Result<()> {
     let uid = format!("{}@{}", asset.id, asset.version);
     let storage_path = format!("{}/{}", asset.id, asset.version);
-    let tx = conn.transaction_with_behavior(TransactionBehavior::Immediate)?;
     let inserted = tx
         .prepare_cached(
             "INSERT INTO assets(uid, id, version, name, role, form, modality, category, summary,
@@ -157,7 +175,6 @@ pub fn index_asset(conn: &mut Connection, manifest: &str, content_hash: &str) ->
             ))
         ])?;
     }
-    tx.commit()?;
     Ok(())
 }
 

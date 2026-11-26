@@ -16,11 +16,14 @@ check:
     cargo run --locked -q -p zornu-types --example export_contracts -- --check
     pnpm --dir ui check
 
-test: test-redteam
+test: _generated-guard
     cargo test --locked --workspace --all-targets
 
-test-redteam:
+_generated-guard:
     node --test scripts/generated-guard.test.mjs
+
+test-redteam: _generated-guard
+    cargo test --locked -p zornu-core --test asset_store store_rejects_
 
 bench-search:
     cargo test --locked --release -p zornu-core --test asset_index mixed_search_10000 -- --ignored --exact --nocapture

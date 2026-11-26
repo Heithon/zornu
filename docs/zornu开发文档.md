@@ -495,7 +495,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
   * **闭环验证**：$10,000$ 条资产规模下多维组合检索 $< 5\text{ ms}$，并发读写零 `SQLITE_BUSY`。
 * **[P1-3] 实现自包含资产包校验、密钥扫描与 `.zornu.zip` 迁移器（`zornu-core::store`）**
   * **前置依赖**：`P1-2`
-  * **核心内容**：校验标准包结构（`asset.json`、`AGENT_GUIDE.md`、`previews/`）与 `blake3` 文件完整性，集成正则 + 熵值静态扫描拦截硬编码密钥；实现 `.zornu.zip` 依赖连带打包导出与换机导入时的运行时/父资产/API 密钥配置缺项报告。
+  * **核心内容**包括标准包结构与 BLAKE3 校验、凭据特征与熵值扫描，以及传递依赖的导出和换机导入。归档以 `bundle.json` 记录主资产与每个版本的目录摘要，文件保存在 `packages/<id>/<version>/`。目标库结合本地资产、宿主运行时版本和凭据服务配置状态生成缺项报告。[锁文件契约](../schemas/dependencies.schema.json) · [分享包契约](../schemas/bundle.schema.json)
   * **闭环验证**：含外部路径或明文高熵密钥的资产包入库被精准拦截；跨目录导出导入哈希一致（对齐验收 **R1、R2**）。
 * **[P1-4] 实现项目选片挂单、物理复制与本地修改对账（`zornu-core::checkout`）**
   * **前置依赖**：`P1-3`

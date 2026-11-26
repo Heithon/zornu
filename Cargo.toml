@@ -17,17 +17,22 @@ publish = false
 [workspace.dependencies]
 anyhow = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json"] }
+blake3 = "1"
+cap-std = "4"
 clap = { version = "4", features = ["derive"] }
+regex = { version = "1", default-features = false, features = ["std", "perf"] }
 regex-lite = "0.1"
 rusqlite = { version = "0.43", default-features = false, features = ["bundled", "cache"] }
 rust-embed = { version = "8", features = ["debug-embed", "mime-guess"] }
 schemars = "1"
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ts-rs = { version = "11", features = ["serde-json-impl"] }
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zornu-server = { path = "crates/zornu-server" }
 zornu-types = { path = "crates/zornu-types" }
 

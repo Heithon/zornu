@@ -7,7 +7,10 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use schemars::{JsonSchema, schema_for};
 use ts_rs::{TS, TypeVisitor};
-use zornu_types::{AssetManifest, AssetSummary, FeedbackAnchor, ProjectManifest, TagFacet};
+use zornu_types::{
+    AssetManifest, AssetSummary, DependencyLock, FeedbackAnchor, ImportReport, PackageBundle,
+    ProjectManifest, TagFacet,
+};
 
 // Traverse ts-rs dependencies so nested types are exported automatically.
 #[derive(Default)]
@@ -47,6 +50,8 @@ fn sync_contracts(check: bool) -> Result<()> {
     let mut bindings = Bindings::default();
     bindings.visit::<AssetManifest>();
     bindings.visit::<AssetSummary>();
+    bindings.visit::<DependencyLock>();
+    bindings.visit::<ImportReport>();
     bindings.visit::<TagFacet>();
     bindings.visit::<ProjectManifest>();
     bindings.visit::<FeedbackAnchor>();
@@ -60,6 +65,14 @@ fn sync_contracts(check: bool) -> Result<()> {
         (
             "schemas/zornu.schema.json",
             schema::<ProjectManifest>("https://zornu.local/schemas/zornu.schema.json")?,
+        ),
+        (
+            "schemas/dependencies.schema.json",
+            schema::<DependencyLock>("https://zornu.local/schemas/dependencies.schema.json")?,
+        ),
+        (
+            "schemas/bundle.schema.json",
+            schema::<PackageBundle>("https://zornu.local/schemas/bundle.schema.json")?,
         ),
         (
             "ui/src/types/generated/index.ts",
