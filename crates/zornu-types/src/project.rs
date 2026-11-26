@@ -1,6 +1,11 @@
 use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
+use serde::{Deserialize, Deserializer, Serialize, de};
 use ts_rs::TS;
+
+use crate::{
+    AssetUid, CheckpointId, SafeRelPath,
+    boundary::{RESERVED_ID, SAFE_ID, safe_id},
+};
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
@@ -15,14 +20,14 @@ pub enum ProjectType {
 pub enum ProjectAsset {
     /// 用户在工作台或 Agent 预先选入项目清单、尚待确认目录并执行物理复制的资产。
     Pending {
-        uid: String,
+        uid: AssetUid,
         #[ts(optional = nullable)]
         note: Option<String>,
     },
     /// 已由 Agent 调用 checkout 物理复制到项目自有目录并记录哈希快照的资产。
     Copied {
-        uid: String,
-        copied_to: String,
+        uid: AssetUid,
+        copied_to: SafeRelPath,
         source_hash: String,
         #[ts(optional = nullable)]
         note: Option<String>,
@@ -35,7 +40,7 @@ pub enum ProjectEntry {
     File {
         id: String,
         label: String,
-        target: String,
+        target: SafeRelPath,
     },
     Command {
         id: String,
@@ -52,7 +57,7 @@ pub enum DeliverableItem {
     Video {
         id: String,
         title: String,
-        path: String,
+        path: SafeRelPath,
         #[ts(optional = nullable)]
         fps: Option<f64>,
         #[ts(optional = nullable)]
@@ -61,7 +66,7 @@ pub enum DeliverableItem {
     Image {
         id: String,
         title: String,
-        path: String,
+        path: SafeRelPath,
         #[ts(optional = nullable)]
         width: Option<u32>,
         #[ts(optional = nullable)]
@@ -70,7 +75,7 @@ pub enum DeliverableItem {
     Audio {
         id: String,
         title: String,
-        path: String,
+        path: SafeRelPath,
         #[ts(optional = nullable)]
         duration_sec: Option<f64>,
     },
@@ -78,7 +83,7 @@ pub enum DeliverableItem {
     Model3d {
         id: String,
         title: String,
-        path: String,
+        path: SafeRelPath,
     },
     Link {
         id: String,
@@ -91,7 +96,7 @@ pub enum DeliverableItem {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct Checkpoint {
-    pub id: String,
+    pub id: CheckpointId,
     #[ts(optional = nullable)]
     pub code: Option<String>,
     pub title: String,
@@ -103,13 +108,15 @@ pub struct Checkpoint {
 }
 
 /// 本地项目的索引信息、关联资产清单（含待复制与已复制）、显式启动入口与阶段成果看板清单。
-#[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, PartialEq, Serialize, JsonSchema, TS)]
 pub struct ProjectManifest {
     /// 编辑器使用的 JSON Schema 地址。
     #[serde(rename = "$schema")]
     #[ts(optional = nullable)]
     pub schema: Option<String>,
     /// 项目的稳定标识。
+    #[schemars(with = "String", extend("pattern" = SAFE_ID.as_str(), "not" = {"pattern": RESERVED_ID.as_str()}))]
+    #[ts(as = "String")]
     pub project_id: String,
     /// 项目在工作台中的显示名称。
     pub name: String,
@@ -126,4 +133,71 @@ pub struct ProjectManifest {
     /// Agent 按阶段提交的多模态成果节点时间轴列表。
     #[serde(default)]
     pub checkpoints: Vec<Checkpoint>,
+}
+
+impl<'de> Deserialize<'de> for ProjectManifest {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        struct ProjectFile {
+            #[serde(rename = "$schema")]
+            schema: Option<String>,
+            #[serde(deserialize_with = "safe_id::deserialize")]
+            project_id: String,
+            name: String,
+            project_type: ProjectType,
+            summary: String,
+            #[serde(default, deserialize_with = "present")]
+            assets: Option<Vec<ProjectAsset>>,
+            #[serde(default, deserialize_with = "present")]
+            used_assets: Option<Vec<UsedAsset>>,
+            #[serde(default)]
+            entries: Vec<ProjectEntry>,
+            #[serde(default)]
+            checkpoints: Vec<Checkpoint>,
+        }
+
+        // v0.1.0 stored only checked-out assets, without a state discriminator.
+        #[derive(Deserialize)]
+        struct UsedAsset {
+            uid: AssetUid,
+            copied_to: SafeRelPath,
+            source_hash: String,
+            note: Option<String>,
+        }
+
+        // A missing list is optional, but a present list must still be an array.
+        fn present<'de, D: Deserializer<'de>, T: Deserialize<'de>>(
+            deserializer: D,
+        ) -> Result<Option<T>, D::Error> {
+            T::deserialize(deserializer).map(Some)
+        }
+
+        let file = ProjectFile::deserialize(deserializer)?;
+        let assets = match (file.assets, file.used_assets) {
+            (Some(_), Some(_)) => {
+                return Err(de::Error::custom("清单不能同时包含 assets 和 used_assets"));
+            }
+            (Some(assets), None) => assets,
+            (None, Some(used)) => used
+                .into_iter()
+                .map(|asset| ProjectAsset::Copied {
+                    uid: asset.uid,
+                    copied_to: asset.copied_to,
+                    source_hash: asset.source_hash,
+                    note: asset.note,
+                })
+                .collect(),
+            (None, None) => Vec::new(),
+        };
+        Ok(Self {
+            schema: file.schema,
+            project_id: file.project_id,
+            name: file.name,
+            project_type: file.project_type,
+            summary: file.summary,
+            assets,
+            entries: file.entries,
+            checkpoints: file.checkpoints,
+        })
+    }
 }

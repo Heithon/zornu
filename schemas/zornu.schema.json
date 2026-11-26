@@ -42,7 +42,11 @@
     },
     "project_id": {
       "description": "项目的稳定标识。",
-      "type": "string"
+      "type": "string",
+      "not": {
+        "pattern": "^(?:[Cc][Oo][Nn](?:[Ii][Nn]\\$|[Oo][Uu][Tt]\\$)?|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[1-9¹²³])(?:[.@]|$)"
+      },
+      "pattern": "^[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[^@/\\\\<>:\"|?*\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?$"
     },
     "project_type": {
       "description": "视频、游戏或混合项目类型。",
@@ -60,6 +64,14 @@
     "summary"
   ],
   "$defs": {
+    "AssetUid": {
+      "description": "带语义化版本的资产引用，如 mat-biped-robot@1.2.0。",
+      "type": "string",
+      "not": {
+        "pattern": "^(?:[Cc][Oo][Nn](?:[Ii][Nn]\\$|[Oo][Uu][Tt]\\$)?|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[1-9¹²³])(?:[.@]|$)"
+      },
+      "pattern": "^[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[^@/\\\\<>:\"|?*\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?@(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)\\.(?:0|[1-9][0-9]*)(?:-(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*)(?:\\.(?:0|[1-9][0-9]*|[0-9]*[A-Za-z-][0-9A-Za-z-]*))*)?(?:\\+[A-Za-z0-9-]+(?:\\.[A-Za-z0-9-]+)*)?$"
+    },
     "Checkpoint": {
       "type": "object",
       "properties": {
@@ -73,7 +85,7 @@
           "type": "string"
         },
         "id": {
-          "type": "string"
+          "$ref": "#/$defs/CheckpointId"
         },
         "items": {
           "type": "array",
@@ -99,6 +111,14 @@
         "created_at",
         "items"
       ]
+    },
+    "CheckpointId": {
+      "description": "项目内阶段节点的单个目录安全标识，如 cp_04。",
+      "type": "string",
+      "not": {
+        "pattern": "^(?:[Cc][Oo][Nn](?:[Ii][Nn]\\$|[Oo][Uu][Tt]\\$)?|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[1-9¹²³])(?:[.@]|$)"
+      },
+      "pattern": "^[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[^@/\\\\<>:\"|?*\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?$"
     },
     "DeliverableItem": {
       "oneOf": [
@@ -127,7 +147,7 @@
               "const": "video"
             },
             "path": {
-              "type": "string"
+              "$ref": "#/$defs/SafeRelPath"
             },
             "title": {
               "type": "string"
@@ -159,7 +179,7 @@
               "const": "image"
             },
             "path": {
-              "type": "string"
+              "$ref": "#/$defs/SafeRelPath"
             },
             "title": {
               "type": "string"
@@ -198,7 +218,7 @@
               "const": "audio"
             },
             "path": {
-              "type": "string"
+              "$ref": "#/$defs/SafeRelPath"
             },
             "title": {
               "type": "string"
@@ -222,7 +242,7 @@
               "const": "3d"
             },
             "path": {
-              "type": "string"
+              "$ref": "#/$defs/SafeRelPath"
             },
             "title": {
               "type": "string"
@@ -284,7 +304,7 @@
               "const": "pending"
             },
             "uid": {
-              "type": "string"
+              "$ref": "#/$defs/AssetUid"
             }
           },
           "required": [
@@ -297,7 +317,7 @@
           "type": "object",
           "properties": {
             "copied_to": {
-              "type": "string"
+              "$ref": "#/$defs/SafeRelPath"
             },
             "note": {
               "type": [
@@ -313,7 +333,7 @@
               "const": "copied"
             },
             "uid": {
-              "type": "string"
+              "$ref": "#/$defs/AssetUid"
             }
           },
           "required": [
@@ -341,7 +361,7 @@
               "type": "string"
             },
             "target": {
-              "type": "string"
+              "$ref": "#/$defs/SafeRelPath"
             }
           },
           "required": [
@@ -390,6 +410,14 @@
         "game",
         "hybrid"
       ]
+    },
+    "SafeRelPath": {
+      "description": "包或项目内的相对路径，折叠冗余分隔符并统一使用正斜杠。",
+      "type": "string",
+      "not": {
+        "pattern": "(?:^|[/\\\\])(?:[Cc][Oo][Nn](?:[Ii][Nn]\\$|[Oo][Uu][Tt]\\$)?|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[1-9¹²³]) *(?:\\.|[/\\\\]|$)"
+      },
+      "pattern": "^(?:\\.[/\\\\]+)*[^/\\\\<>:\"|?*\\x00-\\x1F\\x7F]*[^ ./\\\\<>:\"|?*\\x00-\\x1F\\x7F](?:[/\\\\]+(?:\\.|[^/\\\\<>:\"|?*\\x00-\\x1F\\x7F]*[^ ./\\\\<>:\"|?*\\x00-\\x1F\\x7F]))*[/\\\\]*$"
     }
   }
 }

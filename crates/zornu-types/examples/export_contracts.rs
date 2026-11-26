@@ -7,7 +7,7 @@ use std::{
 use anyhow::{Context, Result, bail, ensure};
 use schemars::{JsonSchema, schema_for};
 use ts_rs::{TS, TypeVisitor};
-use zornu_types::{AssetManifest, FeedbackAnchor, ProjectManifest};
+use zornu_types::{AssetManifest, FeedbackAnchor, ProjectManifest, TagFacet};
 
 // Traverse ts-rs dependencies so nested types are exported automatically.
 #[derive(Default)]
@@ -46,6 +46,7 @@ fn main() -> Result<()> {
 fn sync_contracts(check: bool) -> Result<()> {
     let mut bindings = Bindings::default();
     bindings.visit::<AssetManifest>();
+    bindings.visit::<TagFacet>();
     bindings.visit::<ProjectManifest>();
     bindings.visit::<FeedbackAnchor>();
     let declarations = bindings.0.into_values().collect::<Vec<_>>().join("\n\n");

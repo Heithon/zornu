@@ -5,6 +5,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use ts_rs::TS;
 
+use crate::{
+    AssetUid, ControlledTag, SafeRelPath,
+    boundary::{RESERVED_ID, SAFE_ID, VERSION, asset_version, safe_id},
+};
+
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum AssetRole {
@@ -57,7 +62,7 @@ pub enum Category {
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct AssetFile {
-    pub path: String,
+    pub path: SafeRelPath,
     pub blake3: String,
 }
 
@@ -118,7 +123,7 @@ pub enum Driver {
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct Execution {
     pub driver: Driver,
-    pub entry: String,
+    pub entry: SafeRelPath,
     #[ts(optional = nullable)]
     pub timeout_sec: Option<u32>,
 }
@@ -131,8 +136,14 @@ pub struct AssetManifest {
     #[ts(optional = nullable)]
     pub schema: Option<String>,
     /// 跨版本稳定的资产标识。
+    #[serde(with = "safe_id")]
+    #[schemars(with = "String", extend("pattern" = SAFE_ID.as_str(), "not" = {"pattern": RESERVED_ID.as_str()}))]
+    #[ts(as = "String")]
     pub id: String,
     /// 当前资产语义化版本。
+    #[serde(with = "asset_version")]
+    #[schemars(with = "String", extend("pattern" = VERSION.as_str()))]
+    #[ts(as = "String")]
     pub version: String,
     /// 资产在工作台中的显示名称。
     pub name: String,
@@ -145,12 +156,12 @@ pub struct AssetManifest {
     /// 资产所属的六大分类。
     pub category: Category,
     /// 题材、风格、氛围与特性四维分面标签。
-    pub tags: Vec<String>,
+    pub tags: Vec<ControlledTag>,
     /// 检索列表展示的一句话摘要。
     pub summary: String,
     /// 预设关联的父资产或派生来源 `id@version`。
     #[ts(optional = nullable)]
-    pub parent_uid: Option<String>,
+    pub parent_uid: Option<AssetUid>,
     /// 3D 资产的坐标系、贴地偏移与骨骼节点映射。
     #[ts(optional = nullable)]
     pub spatial_profile: Option<SpatialProfile>,
