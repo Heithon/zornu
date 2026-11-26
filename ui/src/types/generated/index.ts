@@ -22,7 +22,7 @@ version: string,
  */
 name: string,
 /**
- * 资产在创作流程中的功能角色（含多资产工作流模板）。
+ * 资产在创作流程中的功能角色（含工作流模板与 AI 技能）。
  */
 role: AssetRole,
 /**
@@ -74,7 +74,7 @@ execution?: Execution | null,
  */
 files: Array<AssetFile>, };
 
-export type AssetRole = "material" | "template" | "generator" | "controller" | "tool";
+export type AssetRole = "material" | "template" | "skill" | "generator" | "controller" | "tool";
 
 export type Auth = { provider: string, env_map: { [key in string]?: string }, };
 

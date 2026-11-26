@@ -63,9 +63,13 @@ fn game_and_video_projects_from_both_specs() {
 }
 
 #[test]
-fn template_and_tool_roles_validate_and_unknown_roles_fail() {
+fn template_skill_and_tool_roles_validate_and_unknown_roles_fail() {
     let mut asset: Value = serde_json::from_str(example_after(DEV_SPEC, "### 4.1 ")).unwrap();
-    for (raw, expected) in [("template", AssetRole::Template), ("tool", AssetRole::Tool)] {
+    for (raw, expected) in [
+        ("template", AssetRole::Template),
+        ("skill", AssetRole::Skill),
+        ("tool", AssetRole::Tool),
+    ] {
         asset["role"] = raw.into();
         assert_eq!(
             serde_json::from_value::<AssetManifest>(asset.clone())

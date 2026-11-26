@@ -19,6 +19,7 @@ type Fields<T> = Record<keyof T, SchemaField>;
 const ASSET_ROLES: readonly AssetRole[] = [
   "material",
   "template",
+  "skill",
   "generator",
   "controller",
   "tool",
@@ -181,11 +182,13 @@ export function ContractPage() {
         </nav>
 
         <div className="rail-section">
-          <div className="sec-label">资产五角色</div>
+          <div className="sec-label">资产六角色</div>
           {ASSET_ROLES.map((role) => (
             <div key={role} className="nav-item" style={{ cursor: "default" }}>
               <span className="mono">{role}</span>
-              <span className="nav-count">{role === "template" ? "工作流模板" : "标准角色"}</span>
+              <span className="nav-count">
+                {role === "template" ? "工作流模板" : role === "skill" ? "AI 技能" : "标准角色"}
+              </span>
             </div>
           ))}
         </div>

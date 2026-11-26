@@ -2247,6 +2247,9 @@ kbd {
       <button class="nav-item" data-role="template" onclick="selectRole('template')">
         <span data-lu="frame"></span><span class="hide-narrow">模板</span><span class="nav-count num" data-rc="template">2</span>
       </button>
+      <button class="nav-item" data-role="skill" onclick="selectRole('skill')">
+        <span data-lu="book-open"></span><span class="hide-narrow">技能</span><span class="nav-count num" data-rc="skill">2</span>
+      </button>
       <button class="nav-item" data-role="generator" onclick="selectRole('generator')">
         <span data-lu="wand-sparkles"></span><span class="hide-narrow">生成器</span><span class="nav-count num" data-rc="generator">4</span>
       </button>
@@ -2416,6 +2419,7 @@ const LUCIDE = {
   'shapes': '<path d="M8.3 10a.7.7 0 0 1-.626-1.079L11.4 3a.7.7 0 0 1 1.198-.043L16.3 8.9a.7.7 0 0 1-.572 1.1Z"/><rect x="3" y="14" width="7" height="7" rx="1"/><circle cx="17.5" cy="17.5" r="3.5"/>',
   'box': '<path d="M21 8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16Z"/><path d="m3.3 7 8.7 5 8.7-5"/><path d="M12 22V12"/>',
   'frame': '<line x1="22" x2="2" y1="6" y2="6"/><line x1="22" x2="2" y1="18" y2="18"/><line x1="6" x2="6" y1="2" y2="22"/><line x1="18" x2="18" y1="2" y2="22"/>',
+  'book-open': '<path d="M12 7v14"/><path d="M3 18a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h5a4 4 0 0 1 4 4 4 4 0 0 1 4-4h5a1 1 0 0 1 1 1v13a1 1 0 0 1-1 1h-6a3 3 0 0 0-3 3 3 3 0 0 0-3-3z"/>',
   'wand-sparkles': '<path d="m21.64 3.64-1.28-1.28a1.21 1.21 0 0 0-1.72 0L2.36 18.64a1.21 1.21 0 0 0 0 1.72l1.28 1.28a1.2 1.2 0 0 0 1.72 0L21.64 5.36a1.2 1.2 0 0 0 0-1.72"/><path d="m14 7 3 3"/><path d="M5 6v4"/><path d="M19 14v4"/><path d="M10 2v2"/><path d="M7 8H3"/><path d="M21 16h-4"/><path d="M11 3H9"/>',
   'gauge': '<path d="m12 14 4-4"/><path d="M3.34 19a10 10 0 1 1 17.32 0"/>',
   'wrench': '<path d="M14.7 6.3a1 1 0 0 0 0 1.4l1.6 1.6a1 1 0 0 0 1.4 0l3.77-3.77a6 6 0 0 1-7.94 7.94l-6.91 6.91a2.12 2.12 0 0 1-3-3l6.91-6.91a6 6 0 0 1 7.94-7.94l-3.76 3.76z"/>',
@@ -2519,11 +2523,12 @@ function zornuMascot(styleStr = 'width:68px;height:68px;') {
 }
 
 /* ==========================================================================
-   业务数据模型（标准五角色 × 五封装形态 × 六管线分类 × 六格式 × 四维标准标签）
+   业务数据模型（标准六角色 × 五封装形态 × 六管线分类 × 六格式 × 四维标准标签）
    ========================================================================== */
 const ROLE_META = {
   material:   { label: '素材',   icon: 'box' },
   template:   { label: '模板',   icon: 'frame' },
+  skill:      { label: '技能',   icon: 'book-open' },
   generator:  { label: '生成器', icon: 'wand-sparkles' },
   controller: { label: '控制器', icon: 'gauge' },
   tool:       { label: '工具',   icon: 'wrench' }
@@ -2613,6 +2618,22 @@ const ASSETS = [
     desc: '多资产串联模板：街景中心线导出 → 四轮车辆轨迹解算 → 阻尼跟拍与阶段截图交片标准流程。',
     spec: [['推荐资产组合', '街景预设 + 双足机器人 + 车辆控制器 + 跟拍模板'], ['阶段交片约定', '每镜输出直出预览视频 + 4 张关键帧截图'], ['标签', '城市 · 交通载具 · 模块化']],
     guide: `# 多资产工作流模板 (供 Agent 读取并在项目中执行)\n1. 复制 preset-rainy-oldtown 生成窄巷街景与 curve.json\n2. 复制 ctrl-arcade-vehicle 沿 curve.json 解算车辆侧滑关键帧\n3. 每阶段完成后更新项目 zornu.json 提交预览视频与关键帧截图`
+  },
+  {
+    id: 'skill-cinematic-camera', ver: '1.0', name: '电影感雨夜镜头与色彩约束', role: 'skill', form: 'blueprint', cat: '镜头与视觉', mod: 'doc',
+    shape: 'skilldoc',
+    facets: { domain: ['城市', '交通载具'], style: ['赛博朋克', '写实'], mood: ['雨夜', '悬疑压抑'], spec: ['模块化'] },
+    desc: '纯文本镜头指导与风格约束提示词：规定景别切换比例、低机位手持微震边界与霓虹高光压制红线。',
+    spec: [['包含内容', 'SKILL.md + references/shot_examples.md'], ['引入方式', '按项目环境挂载至技能目录或融入分镜提示词'], ['标签', '赛博朋克 · 雨夜 · 镜头指导']],
+    guide: `---\nname: cinematic-rain-camera\ndescription: 雨夜动作短片的景别节奏、跟拍机位与霓虹曝光风格约束。\n---\n1. 远景建立镜头后必须衔接 <= 1.2m 低机位中近景强化速度感\n2. 霓虹招牌自发光亮度上限控制在主角色受光面的 1.35 倍以内，严禁高光死白\n3. 引入说明：可复制到项目 skills 目录，或在生成分镜/材质脚本时直接合并以上约束`
+  },
+  {
+    id: 'skill-video-delivery-spec', ver: '1.1', name: '通用视频交付规范与字幕审校', role: 'skill', form: 'solid', cat: '制作与工具', mod: 'code',
+    shape: 'skilldoc',
+    facets: { domain: ['生活物品'], style: ['写实', '三渲二'], mood: ['晴朗午后'], spec: ['支持批处理', '模块化'] },
+    desc: '附带校验脚本的复合 AI Skill：定义成片安全区、响度 -14 LUFS、字幕断句提示词及自动核查工具。',
+    spec: [['包含内容', 'SKILL.md + scripts/check_delivery.py'], ['依赖环境', '纯文本规范即读即用（跑校验脚本需 Python + FFmpeg）'], ['标签', '交付规范 · 字幕排版 · 支持批处理']],
+    guide: `---\nname: video-delivery-spec\ndescription: 通用成片编码规格、双语字幕断句约束与导出前自动质检。\n---\n- 字幕规范：单行中文 <= 16 字，底部留出 10% Title Safe 安全边距\n- 音频规范：主混音 Integrated Loudness 锁定 -14 LUFS，真峰值 <= -1.0 dBTP\n- 灵活引入：仅需文案排版时直接读取本规则；需导出前自检时将 scripts/check_delivery.py 复制到工程工具目录执行`
   },
   {
     id: 'ctrl-arcade-vehicle', ver: '1.0', name: '漂移车辆控制器', role: 'controller', form: 'solid', cat: '制作与工具', mod: 'code',
@@ -2727,6 +2748,7 @@ const PROJECTS = [
     ],
     usedAssets: [
       { assetId: 'tmpl-follow-cam', ver: '1.0', path: '', status: 'pending', note: '用户在工作台选入，待确认第 3 镜焦段后由 Agent 复制' },
+      { assetId: 'skill-cinematic-camera', ver: '1.0', path: 'skills/cinematic-rain-camera/', status: 'clean', note: 'Agent 按技能说明与当前工程结构引入镜头指导与曝光约束' },
       { assetId: 'tmpl-rain-chase-workflow', ver: '1.0', path: 'docs/workflow/', status: 'clean', note: '三镜短片组装与交片工作流模板' },
       { assetId: 'mat-biped-robot', ver: '1.2', path: 'assets/robot/', status: 'clean', note: '主角双足侦察机器人模型' },
       { assetId: 'preset-rainy-oldtown', ver: '1.0', path: 'assets/oldtown/', status: 'clean', note: '窄巷灯箱与湿冷雾气场景预设' },
@@ -3253,6 +3275,28 @@ function drawWireModel(ctx, cx, cy, shape, yaw, pitch, scale = 1, showRig = fals
       ctx.roundRect(cx - 84 * scale + i * 6.2 * scale, cy - 10 - amp / 2, Math.max(1.8, 2.8 * scale), Math.max(3, amp), 1.5);
       ctx.fill();
     }
+  } else if (shape === 'skilldoc') {
+    const docW = 108 * scale, docH = 74 * scale;
+    const dx = cx - docW / 2, dy = cy - 8 - docH / 2;
+    ctx.fillStyle = pal.glow;
+    ctx.strokeStyle = pal.wireMid;
+    ctx.lineWidth = 1.2;
+    ctx.beginPath();
+    ctx.roundRect(dx, dy, docW, docH, 5);
+    ctx.fill();
+    ctx.stroke();
+    // YAML header bar
+    ctx.fillStyle = pal.iris;
+    ctx.beginPath();
+    ctx.roundRect(dx + 10 * scale, dy + 10 * scale, 34 * scale, 5 * scale, 2);
+    ctx.fill();
+    // Prompt rule lines
+    [0.78, 0.64, 0.72, 0.48].forEach((wRatio, idx) => {
+      ctx.fillStyle = idx === 1 ? pal.jade : pal.wireMid;
+      ctx.beginPath();
+      ctx.roundRect(dx + 10 * scale, dy + (23 + idx * 11) * scale, (docW - 20 * scale) * wRatio, 3.6 * scale, 1.8);
+      ctx.fill();
+    });
   } else if (shape === 'wave') {
     for (let r = 1; r <= 5; r++) {
       const rad = ((p * 36 + r * 15) % 75) + 8;
@@ -3768,7 +3812,7 @@ function renderInspector(animate = false) {
   html += `<div class="seg" id="inspSeg" style="width:100%;display:grid;grid-template-columns:1fr 1fr;">
     <div class="seg-thumb"></div>
     <button class="seg-btn ${state.inspTab === 'spec' ? 'on' : ''}" style="justify-content:center" onclick="state.inspTab='spec';renderInspector()">规格信息</button>
-    <button class="seg-btn ${state.inspTab === 'guide' ? 'on' : ''}" style="justify-content:center" onclick="state.inspTab='guide';renderInspector()">使用说明</button>
+    <button class="seg-btn ${state.inspTab === 'guide' ? 'on' : ''}" style="justify-content:center" onclick="state.inspTab='guide';renderInspector()">${a.role === 'skill' ? '技能内容' : '使用说明'}</button>
   </div>`;
 
   if (state.inspTab === 'spec') {
@@ -4057,10 +4101,18 @@ function simulateAgentCheckout(projId, assetId) {
   const rec = proj?.usedAssets.find(u => u.assetId === assetId);
   const a = ASSETS.find(x => x.id === assetId);
   if (!proj || !rec) return;
-  const subDir = a?.role === 'template' ? `docs/${assetId}/` : a?.role === 'controller' ? `scripts/${assetId}/` : `assets/${assetId}/`;
+  const subDir = a?.role === 'skill'
+    ? `skills/${assetId}/`
+    : a?.role === 'template'
+      ? `docs/${assetId}/`
+      : a?.role === 'controller'
+        ? `scripts/${assetId}/`
+        : `assets/${assetId}/`;
   rec.status = 'clean';
   rec.path = subDir;
-  rec.note = `Agent 已确认需求并物理复制至 ${subDir}`;
+  rec.note = a?.role === 'skill'
+    ? `Agent 已按技能说明与项目需求灵活引入至 ${subDir}`
+    : `Agent 已确认需求并物理复制至 ${subDir}`;
   renderProjectRightRail();
   toast(`Agent 已调用 checkout 将「${a ? a.name : assetId}」复制到 ${subDir}`);
 }

@@ -10,6 +10,7 @@ use ts_rs::TS;
 pub enum AssetRole {
     Material,
     Template,
+    Skill,
     Generator,
     Controller,
     Tool,
@@ -135,7 +136,7 @@ pub struct AssetManifest {
     pub version: String,
     /// 资产在工作台中的显示名称。
     pub name: String,
-    /// 资产在创作流程中的功能角色（含多资产工作流模板）。
+    /// 资产在创作流程中的功能角色（含工作流模板与 AI 技能）。
     pub role: AssetRole,
     /// 自包含包内载荷形态。
     pub form: AssetForm,

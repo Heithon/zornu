@@ -36,7 +36,7 @@ just release
 
 | 目录 | 职责 |
 | --- | --- |
-| `crates/zornu-types` | 唯一契约源：五角色五形态资产清单、多项目阶段看板清单、多模态批注锚点与 Schema/TS 导出 |
+| `crates/zornu-types` | 唯一契约源：六角色五形态资产清单、多项目阶段看板清单、多模态批注锚点与 Schema/TS 导出 |
 | `crates/zornu-core` | 领域与持久化层（Phase 1–2：SQLite + FTS5、资产包存储、物理复制对账、多项目监听、批注存储与系统密钥库） |
 | `crates/zornu-worker` | 隔离进程与启动监管层（Phase 2：连接器密钥隔离调用、项目显式入口启动、进程树清理与日志脱敏） |
 | `crates/zornu-server`、`crates/zornu-cli` | 本机 HTTP / Range 媒体流 / SSE / 9 工具双模 MCP 服务与 `zornu` 单文件命令行入口 |

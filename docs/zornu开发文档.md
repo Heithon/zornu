@@ -134,13 +134,13 @@ zornu/
 文件位置：`crates/zornu-core/migrations/0001_init.sql`。每次建立连接必须优先执行：`PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL; PRAGMA foreign_keys = ON; PRAGMA busy_timeout = 5000;`。
 
 ```sql
--- 1. 资产主表（五角色 x 五形态统一存储，多资产工作流统一作为 role = 'template' 入库）
+-- 1. 资产主表（六角色 x 五形态统一存储，工作流作为 role = 'template'、AI 技能规范作为 role = 'skill' 入库）
 CREATE TABLE IF NOT EXISTS assets (
     uid             TEXT PRIMARY KEY,                  -- "{id}@{version}"
     id              TEXT NOT NULL,                     -- 语义 ID, 如 "tmpl-rain-chase-workflow"
     version         TEXT NOT NULL,                     -- SemVer, 如 "1.0.0"
     name            TEXT NOT NULL,
-    role            TEXT NOT NULL CHECK (role IN ('material', 'template', 'generator', 'controller', 'tool')),
+    role            TEXT NOT NULL CHECK (role IN ('material', 'template', 'skill', 'generator', 'controller', 'tool')),
     form            TEXT NOT NULL CHECK (form IN ('solid', 'kit', 'blueprint', 'preset', 'connector')),
     modality        TEXT NOT NULL CHECK (modality IN ('3d', '2d', 'audio', 'video', 'code', 'doc')),
     category        TEXT NOT NULL CHECK (category IN ('角色与物体', '环境与材质', '动作与表演', '镜头与视觉', '声音与文字', '制作与工具')),
@@ -409,7 +409,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 
 ### 6.3 全宽三栏空间与组件清单
 
-1. **左导航轨（`Sidebar`，`208px` 宽）**：品牌横标与明暗切换 $\rightarrow$ `资产库` 与本地多项目索引列表（未读新阶段节点亮起绛红呼吸点，支持 `+` 索引新目录）$\rightarrow$ 五角色快捷过滤 $\rightarrow$ 底部常驻 `API 密钥`、`MCP 服务已连接` 状态栏与版本号（检测到 GitHub Release 新版本时浮现轻量 `可更新` 按钮）。
+1. **左导航轨（`Sidebar`，`208px` 宽）**：品牌横标与明暗切换 $\rightarrow$ `资产库` 与本地多项目索引列表（未读新阶段节点亮起绛红呼吸点，支持 `+` 索引新目录）$\rightarrow$ 六角色快捷过滤 $\rightarrow$ 底部常驻 `API 密钥`、`MCP 服务已连接` 状态栏与版本号（检测到 GitHub Release 新版本时浮现轻量 `可更新` 按钮）。
 2. **中全宽主舞台（`CenterStage`）**：
    * **`资产库`**：吸顶搜索框 + 纯色扁平 `+ 导入` + 9 维级联组合筛选栏 + 5 档密度滑杆与 `网格 / 高密列表` 切换。
    * **`项目阶段成果看板`**：顶栏常驻**「添加资产」悬浮搜索入口**、项目 `entries` 显式启动按钮（明文提示命令行）与非打断新节点到达胶囊；**上半区为单节点多模态交付物看板网格**（关键帧截图、Demo Link、音频、3D、视频小卡），**下半区为大画幅主预览与多模态精准批注工作台**（2D 矢量标号钉/框选/箭头/画笔/拾色/标尺、视频 `-1F/+1F` 逐帧步进与区间标记、音频波形区间拖拽、3D 表面射线部件打点、Demo 实时试玩与一键抓拍标注）。
@@ -437,7 +437,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 ### 7.2 项目协作、阶段交片与批注迭代 Skill（`zornu-producer`）
 
 固化 Agent 在外部视频或游戏工程中与 ZORNU 工作台协同的 4 步标准闭环：
-1. **检索工作流模板与物理复制**：优先检索匹配的 `template` 工作流方案与所需 `material/generator/controller/tool`，调用 `zornu_asset_checkout` 将资产物理拷入项目自有目录（含密钥的 `connector` 则调用 `zornu_connector_call` 由后端隔离注入密钥输出至项目目录）。
+1. **检索工作流模板、技能与物理复制**：优先检索匹配的 `template` 工作流方案、`skill` 创作技能规范与所需 `material/generator/controller/tool`；对选定的资产调用 `zornu_asset_checkout` 物理拷入项目目录——其中 `skill` 资产由 Agent 根据技能自身说明、用户要求与当前项目结构灵活决定挂载位置及提示词/脚本融入方式（含密钥的 `connector` 则调用 `zornu_connector_call` 由后端隔离注入密钥输出至项目目录）。
 2. **自由组装与阶段产物导出**：在外部工程中自由编写业务与胶水代码；每完成一个效果、镜头小样或游戏机制，按要求导出关键帧渲染截图、未渲染直出视频或配置好本地 Demo 启动命令。
 3. **主动推送阶段节点**：调用 `zornu_project_push` 将本批多模态产物与启动入口写入 `zornu.json`，实时触发用户浏览器中的 ZORNU 看板刷新。
 4. **拉取多模态批注精准返工**：收到用户修改指令时调用 `zornu_project_pull_feedback`，同时读取**原图与带 `#N` 红框的合成标注图**，结合精确视频帧号/时间戳、拾取色值、音频秒数区间或 3D `Mesh` 局部坐标定点修改，完成后推送下一阶段节点并将已处理批注标为 `resolved`。
@@ -487,8 +487,8 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 
 * **[P1-1] 实现资产、多项目阶段清单与多模态批注强类型契约（`zornu-types`）**
   * **前置依赖**：`P0-3`
-  * **核心内容**：完整定义五角色（含工作流 `template`）、五形态、六分类、四维标准分面标签枚举及边界 Newtype（`AssetUid`、`ControlledTag`、`SafeRelPath`、`NormalizedCoord`）；实现 `AssetManifest`、`ProjectManifest`（`assets` 支持 `Pending/Copied` 双态、`entries`、`checkpoints` 多模态 `DeliverableItem`）及 `FeedbackAnchor` 强类型枚举（覆盖 2D 框/箭/笔/钉/拾色/标尺、视频帧与时间段、音频区间、3D `Surface3d`），运行 `just gen-types` 同步全栈契约。
-  * **闭环验证**：五角色序列化往返测试、多模态批注枚举 JSON 往返测试及非法越界路径拦截单测全部通过。
+  * **核心内容**：完整定义六角色（含工作流 `template` 与 AI 技能 `skill`）、五形态、六分类、四维标准分面标签枚举及边界 Newtype（`AssetUid`、`ControlledTag`、`SafeRelPath`、`NormalizedCoord`）；实现 `AssetManifest`、`ProjectManifest`（`assets` 支持 `Pending/Copied` 双态、`entries`、`checkpoints` 多模态 `DeliverableItem`）及 `FeedbackAnchor` 强类型枚举（覆盖 2D 框/箭/笔/钉/拾色/标尺、视频帧与时间段、音频区间、3D `Surface3d`），运行 `just gen-types` 同步全栈契约。
+  * **闭环验证**：六角色序列化往返测试、多模态批注枚举 JSON 往返测试及非法越界路径拦截单测全部通过。
 * **[P1-2] 实现 SQLite WAL 存储引擎与 9 维分面混合检索（`zornu-core::db`）**
   * **前置依赖**：`P1-1`
   * **核心内容**：落地第 3 节 `0001_init.sql` 全部 7 张表与连接强制 `PRAGMA`；初始化内置标准标签词表与同义词归并逻辑；实现支持 `是 / 任一 / 同时含 / 排除` 算子、跨项目使用状态过滤及 `FTS5` (`trigram`) 全文匹配的毫秒级 L0 查询器。
@@ -575,7 +575,7 @@ MCP Server 同时支持 `zornu mcp`（`stdio`）与 `http://127.0.0.1:<port>/mcp
 
 * **[P5-1] 封装首批自包含种子资产与多资产工作流模板**
   * **前置依赖**：`P3-1`
-  * **核心内容**：在隔离 `ZORNU_HOME` 中通过 `zornu-onboarder` 标准制作并校验首批种子包：双足侦察机器人（`material/solid`）、古街飞檐模块化建筑组件（`material/kit`）、城市街区生成器与“雨夜旧城区”预设（`generator/solid & preset`）、积水柏油反射蓝图（`generator/blueprint`）、四轮车辆动力学控制器（`controller/solid`，含 Python 烘焙与 `vehicle_runtime.ts`）、在线电子配乐连接器（`generator/connector`）、九宫格抽帧器（`tool/solid`）以及**“雨夜追逐三镜短片工作流模板”（`template/blueprint`）**。
+  * **核心内容**：在隔离 `ZORNU_HOME` 中通过 `zornu-onboarder` 标准制作并校验首批种子包：双足侦察机器人（`material/solid`）、古街飞檐模块化建筑组件（`material/kit`）、城市街区生成器与“雨夜旧城区”预设（`generator/solid & preset`）、积水柏油反射蓝图（`generator/blueprint`）、四轮车辆动力学控制器（`controller/solid`，含 Python 烘焙与 `vehicle_runtime.ts`）、在线电子配乐连接器（`generator/connector`）、九宫格抽帧器（`tool/solid`）、**“电影感低机位运镜与色彩约束 Skill”（`skill/blueprint`）**以及**“雨夜追逐三镜短片工作流模板”（`template/blueprint`）**。
   * **闭环验证**：全部种子资产通过 `zornu register` 完整性、标准标签与无明文密钥校验。
 * **[P5-2] 跑通「视频短片 + Web 3D 微游戏」双项目阶段看板与批注迭代验收（R1–R10）**
   * **前置依赖**：`P3-2`、`P4-5`、`P5-1`

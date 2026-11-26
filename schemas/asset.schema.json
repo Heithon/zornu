@@ -90,7 +90,7 @@
       ]
     },
     "role": {
-      "description": "资产在创作流程中的功能角色（含多资产工作流模板）。",
+      "description": "资产在创作流程中的功能角色（含工作流模板与 AI 技能）。",
       "$ref": "#/$defs/AssetRole"
     },
     "spatial_profile": {
@@ -163,6 +163,7 @@
       "enum": [
         "material",
         "template",
+        "skill",
         "generator",
         "controller",
         "tool"
