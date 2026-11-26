@@ -160,14 +160,6 @@ impl AssetStore {
     }
 }
 
-fn indexed(db: &Connection, uid: &AssetUid) -> Result<bool> {
-    Ok(db.query_row(
-        "SELECT EXISTS(SELECT 1 FROM assets WHERE lower(uid)=lower(?))",
-        [uid.as_str()],
-        |r| r.get(0),
-    )?)
-}
-
 // The intent is durable before the first rename. SQLite commit decides whether published
 // directories survive an interrupted import. Staging is private to the process holding the lock.
 fn recover(db: &Connection, root: &Path) -> Result<()> {
@@ -183,7 +175,14 @@ fn recover(db: &Connection, root: &Path) -> Result<()> {
                 continue;
             }
             let target = package_path(root, &uid)?;
-            if !indexed(db, &uid)? && existing_directory(&target)? {
+            // A journal entry may name a committed directory with different casing.
+            let (id, version) = uid.parts();
+            let committed: bool = db.query_row(
+                "SELECT EXISTS(SELECT 1 FROM assets WHERE id=? COLLATE NOCASE AND version=? COLLATE NOCASE)",
+                [id, version],
+                |r| r.get(0),
+            )?;
+            if !committed && existing_directory(&target)? {
                 fs::remove_dir_all(&target)?;
                 match fs::remove_dir(target.parent().expect("asset version has a parent")) {
                     Ok(()) => {}

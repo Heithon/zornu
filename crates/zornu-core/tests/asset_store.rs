@@ -209,6 +209,32 @@ fn transfers_transitive_dependencies_and_reports_destination_requirements() {
 }
 
 #[test]
+fn import_reports_a_dependency_with_different_uid_casing_as_missing() {
+    let tmp = tempdir().unwrap();
+    let clip = tmp.path().join("clip-input");
+    package(&clip, "Clip");
+    let scene = tmp.path().join("scene-input");
+    let mut manifest = package(&scene, "scene");
+    manifest["parent_uid"] = "clip@1.0.0".into();
+    fs::write(scene.join("asset.json"), manifest.to_string()).unwrap();
+
+    let mut source = AssetStore::open_in(&tmp.path().join("source")).unwrap();
+    source.register(&clip).unwrap();
+    let root = source.register(&scene).unwrap();
+    let archive = tmp.path().join("scene.zornu.zip");
+    let bundle = source.export_archive(&root.uid, &archive).unwrap();
+    assert_eq!(bundle.packages, [root]);
+
+    let home = tmp.path().join("target");
+    let mut target = AssetStore::open_in(&home).unwrap();
+    target.register(&clip).unwrap();
+    // Make the referenced spelling exist on disk on both case-sensitive and insensitive volumes.
+    fs::create_dir_all(home.join("store/clip/1.0.0")).unwrap();
+    let report = target.import_archive(&archive, &BTreeMap::new()).unwrap();
+    assert_eq!(report.missing_assets, ["clip@1.0.0".parse().unwrap()]);
+}
+
+#[test]
 fn store_rejects_an_archive_member_outside_its_package() {
     let tmp = tempdir().unwrap();
     let input = tmp.path().join("input");

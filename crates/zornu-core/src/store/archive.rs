@@ -12,13 +12,19 @@ use zip::{ZipArchive, ZipWriter, write::SimpleFileOptions};
 use zornu_types::{AssetUid, ImportReport, PackageBundle, SafeRelPath};
 
 use super::{
-    AssetStore, METADATA_LIMIT, Result, StoreError, existing_directory, indexed,
+    AssetStore, METADATA_LIMIT, Result, StoreError, existing_directory,
     package::{Package, Tree, snapshot},
     package_path, publish, scan,
 };
 
 const ENTRY_LIMIT: usize = 100_000;
 const EXPANDED_LIMIT: u64 = 256 << 30;
+
+fn indexed_hash(db: &Connection, uid: &AssetUid) -> rusqlite::Result<Option<String>> {
+    db.prepare_cached("SELECT content_hash FROM assets WHERE uid=?")?
+        .query_row([uid.as_str()], |r| r.get(0))
+        .optional()
+}
 
 fn account_bytes(remaining: &mut u64, size: u64) -> Result<()> {
     *remaining = remaining
@@ -51,22 +57,14 @@ impl AssetStore {
                 if !visited.insert(next.clone()) {
                     continue;
                 }
-                let path = package_path(root, &next)?;
-                let saved: Option<String> = db
-                    .query_row(
-                        "SELECT content_hash FROM assets WHERE uid=?",
-                        [next.as_str()],
-                        |r| r.get(0),
-                    )
-                    .optional()?;
-                let exists_on_disk = existing_directory(&path)?;
-                let Some(saved) = saved else {
+                let Some(saved) = indexed_hash(db, &next)? else {
                     if &next == uid {
                         return Err(StoreError::MissingAsset(next));
                     }
                     continue;
                 };
-                if !exists_on_disk {
+                let path = package_path(root, &next)?;
+                if !existing_directory(&path)? {
                     return Err(StoreError::ContentConflict(next));
                 }
                 if !portable_uids.insert(next.as_str().to_lowercase()) {
@@ -282,7 +280,8 @@ fn availability(
     for p in packages {
         for uid in p.dependencies() {
             if !included.contains(uid)
-                && (!indexed(db, uid)? || !existing_directory(&package_path(root, uid)?)?)
+                && (indexed_hash(db, uid)?.is_none()
+                    || !existing_directory(&package_path(root, uid)?)?)
             {
                 missing_assets.insert(uid.as_str(), uid.clone());
             }
