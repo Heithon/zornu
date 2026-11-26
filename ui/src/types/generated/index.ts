@@ -92,6 +92,8 @@ export type Checkpoint = { id: CheckpointId, code?: string | null, title: string
 
 export type CheckpointId = string;
 
+export type ConnectorReceipt = { output: SafeRelPath, stdout: string, stderr: string, };
+
 export type ConnectorRequest = { "action": "call", project_dir: string, asset_uid: AssetUid, params: { [key in string]?: JsonValue }, output: SafeRelPath, } | { "action": "cred_define", definition: CredentialDefinition, } | { "action": "cred_prompt", provider: string, };
 
 export type ControlledTag = `${TagFacet}:${string}`;
@@ -100,6 +102,10 @@ export type CredentialDefinition = { provider: string, display_name: string, fie
 
 export type CredentialHandshake = { url: string, field: string, header: string, };
 
+export type CredentialReceipt = { status: CredentialStatus, };
+
+export type CredentialStatus = "unconfigured" | "configured" | "verified" | "invalid";
+
 export type DeliverableItem = { "kind": "video", id: string, title: string, path: SafeRelPath, fps?: number | null, duration_sec?: number | null, } | { "kind": "image", id: string, title: string, path: SafeRelPath, width?: number | null, height?: number | null, } | { "kind": "audio", id: string, title: string, path: SafeRelPath, duration_sec?: number | null, } | { "kind": "3d", id: string, title: string, path: SafeRelPath, } | { "kind": "link", id: string, title: string, url: string, entry_id?: string | null, };
 
 export type DependencyLock = { assets?: Array<AssetUid>, runtimes?: Array<string>, };
@@ -107,6 +113,10 @@ export type DependencyLock = { assets?: Array<AssetUid>, runtimes?: Array<string
 export type DriftStatus = "clean" | "modified" | "missing";
 
 export type Driver = "uv_script" | "blender_python" | "node_script" | "binary";
+
+export type EntryReceipt = { entry_id: string, state: EntryState, };
+
+export type EntryState = "running" | "stopped" | "opened";
 
 export type Execution = { driver: Driver, entry: SafeRelPath, timeout_sec?: number | null, };
 
@@ -203,5 +213,9 @@ export type TagFacet = "题材" | "风格" | "氛围" | "特性";
 export type TagsRequest = { facet?: TagFacet | null, };
 
 export type ToolCall = { "name": "zornu_asset_search", "arguments": SearchRequest } | { "name": "zornu_asset_inspect", "arguments": InspectRequest } | { "name": "zornu_tags_list", "arguments": TagsRequest } | { "name": "zornu_asset_register", "arguments": RegisterRequest } | { "name": "zornu_asset_checkout", "arguments": CheckoutRequest } | { "name": "zornu_project_index", "arguments": ProjectIndexRequest } | { "name": "zornu_project_push", "arguments": ProjectPushRequest } | { "name": "zornu_project_pull_feedback", "arguments": PullFeedbackRequest } | { "name": "zornu_connector_call", "arguments": ConnectorRequest };
+
+export type UpdateState = "disabled" | "offline" | "current" | "available" | "applied";
+
+export type UpdateStatus = { state: UpdateState, current: string, latest?: string | null, };
 
 export type VideoFrameRef = { frame: number, time_sec: number, };

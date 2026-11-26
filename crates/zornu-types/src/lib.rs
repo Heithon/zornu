@@ -5,6 +5,7 @@ mod boundary;
 mod feedback;
 mod package;
 mod project;
+mod runtime;
 mod tools;
 
 pub use asset::*;
@@ -15,4 +16,5 @@ pub use boundary::{
 pub use feedback::*;
 pub use package::*;
 pub use project::*;
+pub use runtime::*;
 pub use tools::*;
