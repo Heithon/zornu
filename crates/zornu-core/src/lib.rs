@@ -4,4 +4,5 @@ pub mod checkout;
 pub mod db;
 pub mod store;
 mod tree;
+pub mod updater;
 pub mod vault;
