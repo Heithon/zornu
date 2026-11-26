@@ -3515,16 +3515,17 @@ name = "zornu-worker"
 version = "0.1.0"
 dependencies = [
  "aho-corasick",
+ "cap-fs-ext",
+ "cap-std",
  "dunce",
  "rustix",
- "serde",
+ "semver",
  "serde_json",
  "tempfile",
  "thiserror",
  "tokio",
  "windows-sys 0.61.2",
  "zeroize",
- "zornu-core",
  "zornu-types",
 ]
 
