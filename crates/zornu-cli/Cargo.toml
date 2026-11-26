@@ -15,8 +15,12 @@ embed-ui = ["zornu-server/embed-ui"]
 anyhow.workspace = true
 axum.workspace = true
 clap.workspace = true
+reqwest.workspace = true
+serde_json.workspace = true
 tokio.workspace = true
+zornu-core.workspace = true
 zornu-server.workspace = true
+zornu-types.workspace = true
 
 [lints]
 workspace = true
