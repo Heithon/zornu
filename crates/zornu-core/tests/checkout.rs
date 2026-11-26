@@ -290,7 +290,7 @@ fn interrupted_overwrite_restores_the_uncommitted_project_edits() {
 }
 
 #[test]
-fn tolerates_links_inside_working_copy_and_migrates_renamed_project_id() {
+fn tolerates_links_inside_working_copy_and_guards_project_identity() {
     let temp = tempdir().unwrap();
     let (mut store, pkg) = library(temp.path());
     let work = temp.path().join("movie");
@@ -322,6 +322,14 @@ fn tolerates_links_inside_working_copy_and_migrates_renamed_project_id() {
     let outside = temp.path().join("outside_deps");
     fs::create_dir(&outside).unwrap();
     fs::write(outside.join("keep.txt"), b"external").unwrap();
+    let shared_cache = outside.join("shared_readonly.bin");
+    fs::write(&shared_cache, b"cached-pkg").unwrap();
+    let original_cache_mode = fs::metadata(&shared_cache).unwrap().permissions();
+    let mut cache_ro = original_cache_mode.clone();
+    cache_ro.set_readonly(true);
+    fs::set_permissions(&shared_cache, cache_ro).unwrap();
+    fs::hard_link(&shared_cache, work.join("tools/widget/files/cached.bin")).unwrap();
+
     let nested_link = work.join("tools/widget/node_modules_link");
     #[cfg(unix)]
     std::os::unix::fs::symlink(&outside, &nested_link).unwrap();
@@ -357,29 +365,38 @@ fn tolerates_links_inside_working_copy_and_migrates_renamed_project_id() {
         .unwrap();
     assert!(!nested_link.exists());
     assert_eq!(fs::read(outside.join("keep.txt")).unwrap(), b"external");
+    assert!(
+        fs::metadata(&shared_cache)
+            .unwrap()
+            .permissions()
+            .readonly()
+    );
+    fs::set_permissions(&shared_cache, original_cache_mode).unwrap();
     assert_eq!(
         store.refresh_project_assets(&work).unwrap()[0].drift_status,
         DriftStatus::Clean
     );
 
-    let mut renamed = manifest(&work);
-    renamed["project_id"] = "movie_v2".into();
-    fs::write(work.join("zornu.json"), renamed.to_string()).unwrap();
-    assert_eq!(store.refresh_project_assets(&work).unwrap().len(), 2);
-    let ids: Vec<String> = conn
-        .prepare("SELECT id FROM projects")
-        .unwrap()
-        .query_map([], |r| r.get(0))
-        .unwrap()
-        .collect::<Result<_, _>>()
-        .unwrap();
-    assert_eq!(ids, ["movie_v2"]);
-    let count: i64 = conn
+    conn.execute_batch(
+        "UPDATE projects SET unread_checkpoint_id='film_cut' WHERE id='movie';
+         INSERT INTO feedback_notes(id,project_id,checkpoint_id,item_id,seq_num,anchor_json,note,created_at)
+         VALUES ('ann_1','movie','cp_01','it_1',1,'{}','keep on movie',1);",
+    )
+    .unwrap();
+    let mut replaced = manifest(&work);
+    replaced["project_id"] = "trailer".into();
+    fs::write(work.join("zornu.json"), replaced.to_string()).unwrap();
+    assert!(matches!(
+        store.refresh_project_assets(&work),
+        Err(StoreError::ProjectConflict(_))
+    ));
+    let (owner, unread): (String, String) = conn
         .query_row(
-            "SELECT count(*) FROM project_assets WHERE project_id='movie_v2'",
+            "SELECT f.project_id, p.unread_checkpoint_id FROM feedback_notes f JOIN projects p ON p.id=f.project_id WHERE f.id='ann_1'",
             [],
-            |r| r.get(0),
+            |r| Ok((r.get(0)?, r.get(1)?)),
         )
         .unwrap();
-    assert_eq!(count, 2);
+    assert_eq!(owner, "movie");
+    assert_eq!(unread, "film_cut");
 }

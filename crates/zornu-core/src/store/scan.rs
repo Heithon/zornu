@@ -27,10 +27,14 @@ static ASSIGNMENT: LazyLock<Regex> = LazyLock::new(|| {
     )
 });
 
-static CODE_EXPRESSION: LazyLock<Regex> =
+static ENV_EXPRESSION: LazyLock<Regex> = LazyLock::new(|| {
+    pattern(r"\A(?:process\.env|import\.meta\.env|os\.environ)\.[A-Za-z_][A-Za-z0-9_]*\z")
+});
+
+static CALL_TARGET: LazyLock<Regex> =
     LazyLock::new(|| pattern(r"\A[A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)+\z"));
 
-fn is_likely_secret_assignment(quote: &[u8], value: &[u8]) -> bool {
+fn is_likely_secret_assignment(quote: &[u8], value: &[u8], next_byte: Option<u8>) -> bool {
     // The connector manifest maps environment variable names to vault field names.
     if value.starts_with(b"ZORNU_CRED_")
         && value
@@ -39,7 +43,10 @@ fn is_likely_secret_assignment(quote: &[u8], value: &[u8]) -> bool {
     {
         return false;
     }
-    if quote.is_empty() && CODE_EXPRESSION.is_match(value) {
+    if quote.is_empty()
+        && (ENV_EXPRESSION.is_match(value)
+            || (matches!(next_byte, Some(b'(' | b'[')) && CALL_TARGET.is_match(value)))
+    {
         return false;
     }
     let mut counts = [0u16; 128];
@@ -63,7 +70,11 @@ fn check_chunk(data: &[u8], end_of_input: bool) -> Result<()> {
             let value = c.get(2).expect("assignment captures its value");
             // A value at the buffer edge is still in the overlap and may be an incomplete expression.
             (end_of_input || value.end() < data.len())
-                && is_likely_secret_assignment(&c[1], value.as_bytes())
+                && is_likely_secret_assignment(
+                    &c[1],
+                    value.as_bytes(),
+                    data.get(value.end()).copied(),
+                )
         })
     {
         return Err(StoreError::Secret);

@@ -40,32 +40,76 @@ fn rename_new(from: &Dir, old: &str, to: &Dir, new: &str) -> io::Result<()> {
 }
 
 #[cfg(windows)]
-fn clear_readonly(root: &Dir, name: &str) -> io::Result<()> {
+fn unlink_entry(dir: &Dir, name: &std::ffi::OsStr) -> io::Result<()> {
+    use std::{mem::size_of, os::windows::io::AsRawHandle};
+
+    use cap_std::fs::{OpenOptions, OpenOptionsExt};
+    use windows_sys::Win32::Storage::FileSystem::{
+        DELETE, FILE_DISPOSITION_FLAG_DELETE, FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+        FILE_DISPOSITION_FLAG_POSIX_SEMANTICS, FILE_DISPOSITION_INFO_EX,
+        FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT, FileDispositionInfoEx,
+        SetFileInformationByHandle,
+    };
+
+    let handle = dir.open_with(
+        name,
+        OpenOptions::new()
+            .access_mode(DELETE)
+            .custom_flags(FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT),
+    )?;
+    let info = FILE_DISPOSITION_INFO_EX {
+        Flags: FILE_DISPOSITION_FLAG_DELETE
+            | FILE_DISPOSITION_FLAG_POSIX_SEMANTICS
+            | FILE_DISPOSITION_FLAG_IGNORE_READONLY_ATTRIBUTE,
+    };
+    let ok = unsafe {
+        SetFileInformationByHandle(
+            handle.as_raw_handle(),
+            FileDispositionInfoEx,
+            (&raw const info).cast(),
+            size_of::<FILE_DISPOSITION_INFO_EX>() as u32,
+        )
+    };
+    if ok == 0 {
+        return Err(io::Error::last_os_error());
+    }
+    Ok(())
+}
+
+#[cfg(windows)]
+fn remove_staged_tree(root: &Dir, name: &str) -> io::Result<()> {
+    use std::ffi::OsStr;
+
     use cap_fs_ext::DirExt;
-    let mut top = root.symlink_metadata(name)?.permissions();
-    if top.readonly() {
-        top.set_readonly(false);
-        root.set_permissions(name, top)?;
+    use windows_sys::Win32::Storage::FileSystem::FILE_ATTRIBUTE_REPARSE_POINT;
+
+    let top = root.symlink_metadata(name)?;
+    if cap_std::fs::MetadataExt::file_attributes(&top) & FILE_ATTRIBUTE_REPARSE_POINT != 0
+        || !top.is_dir()
+    {
+        return unlink_entry(root, OsStr::new(name));
     }
     let mut stack = vec![root.open_dir_nofollow(name)?];
+    let mut dirs = Vec::new();
     while let Some(dir) = stack.pop() {
         for entry in dir.entries()? {
             let child = entry?.file_name();
             let meta = dir.symlink_metadata(&child)?;
-            if cap_std::fs::MetadataExt::file_attributes(&meta) & 0x400 != 0 {
-                continue;
-            }
-            let mut perms = meta.permissions();
-            if perms.readonly() {
-                perms.set_readonly(false);
-                dir.set_permissions(&child, perms)?;
-            }
-            if meta.is_dir() {
-                stack.push(dir.open_dir_nofollow(&child)?);
+            if cap_std::fs::MetadataExt::file_attributes(&meta) & FILE_ATTRIBUTE_REPARSE_POINT == 0
+                && meta.is_dir()
+            {
+                let sub = dir.open_dir_nofollow(&child)?;
+                dirs.push((dir.try_clone()?, child));
+                stack.push(sub);
+            } else {
+                unlink_entry(&dir, &child)?;
             }
         }
     }
-    Ok(())
+    while let Some((parent, child)) = dirs.pop() {
+        unlink_entry(&parent, &child)?;
+    }
+    unlink_entry(root, OsStr::new(name))
 }
 
 impl Workspace {
@@ -111,7 +155,8 @@ impl Workspace {
         }
         if exists(&self.control, &done)? {
             #[cfg(windows)]
-            clear_readonly(&self.control, &done)?;
+            remove_staged_tree(&self.control, &done)?;
+            #[cfg(not(windows))]
             self.control.remove_dir_all(&done)?;
         }
         fs::remove_file(&self.journal_path)?;

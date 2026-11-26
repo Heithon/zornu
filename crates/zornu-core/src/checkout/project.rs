@@ -7,7 +7,7 @@ use std::{
 
 use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
-use rusqlite::{Connection, Transaction, TransactionBehavior, params};
+use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use zornu_types::{AssetUid, ProjectAsset, ProjectCopyStatus, ProjectManifest, SafeRelPath};
 
@@ -372,22 +372,28 @@ impl Workspace {
     ) -> Result<()> {
         let id = &doc.manifest.project_id;
         let workspace = self.path.to_str().expect("validated workspace path");
-        let conflict: bool = tx.query_row(
-            "SELECT EXISTS(SELECT 1 FROM projects WHERE id=?1 AND workspace_dir<>?2)",
-            params![id, workspace],
-            |r| r.get(0),
-        )?;
-        if conflict {
-            return Err(StoreError::ProjectConflict("项目 ID 已由另一目录使用"));
+        if let Some(bound) = tx
+            .query_row(
+                "SELECT id FROM projects WHERE workspace_dir=?1",
+                [workspace],
+                |r| r.get::<_, String>(0),
+            )
+            .optional()?
+            && bound != *id
+        {
+            return Err(StoreError::ProjectConflict("项目目录已绑定另一项目 ID"));
         }
-        tx.execute(
+        let written = tx.execute(
             "INSERT INTO projects(id,name,project_type,workspace_dir,manifest_json,updated_at)
              VALUES (?1,?2->>'name',?2->>'project_type',?3,?2,unixepoch())
-             ON CONFLICT(workspace_dir) DO UPDATE SET id=excluded.id, name=excluded.name,
-             project_type=excluded.project_type, manifest_json=excluded.manifest_json,
-             dir_status='online', updated_at=excluded.updated_at",
+             ON CONFLICT(id) DO UPDATE SET name=excluded.name, project_type=excluded.project_type,
+             manifest_json=excluded.manifest_json, dir_status='online', updated_at=excluded.updated_at
+             WHERE projects.workspace_dir=excluded.workspace_dir",
             params![id, text, workspace],
         )?;
+        if written == 0 {
+            return Err(StoreError::ProjectConflict("项目 ID 已由另一目录使用"));
+        }
         let assets = serde_json::to_string(&doc.manifest.assets)?;
         tx.execute(
             "DELETE FROM project_assets WHERE project_id=?1 AND NOT EXISTS (

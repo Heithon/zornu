@@ -333,7 +333,7 @@ fn allows_benign_3d_keys_and_rejects_unlisted_outside_files() {
     fs::write(source.join("files/clip.bin"), glb).unwrap();
     fs::write(
         source.join("AGENT_GUIDE.md"),
-        "shape_key = \"Mouth_Smile_Wide_Left\"\nanimation_key = \"renders/cp04/playblast_v4.mp4\"\nconst apiKey = import.meta.env.VITE_PUBLIC_TOKEN_NAME;\ntoken = secrets.token_urlsafe(32)\napi_key = config.credentials.api_key\n",
+        "shape_key = \"Mouth_Smile_Wide_Left\"\nanimation_key = \"renders/cp04/playblast_v4.mp4\"\nconst apiKey = import.meta.env.VITE_PUBLIC_TOKEN_NAME;\napi_key = os.environ.ZORNU_API_KEY\ntoken = secrets.token_urlsafe(32)\n",
     )
     .unwrap();
     manifest["files"][0]["blake3"] = glb_hash.into();
@@ -344,6 +344,18 @@ fn allows_benign_3d_keys_and_rejects_unlisted_outside_files() {
     let upper = tmp.path().join("upper");
     package(&upper, "Biped-Rig");
     assert!(store.register(&upper).is_err());
+
+    let dotted_secret = tmp.path().join("dotted_secret");
+    package(&dotted_secret, "cfg-leak");
+    fs::write(
+        dotted_secret.join("AGENT_GUIDE.md"),
+        "password = MySecret.Pass2026_Prod\n",
+    )
+    .unwrap();
+    assert!(matches!(
+        store.register(&dotted_secret),
+        Err(StoreError::Secret)
+    ));
 
     fs::write(source.join("stray.py"), "print('unlisted')").unwrap();
     manifest["version"] = "1.0.1".into();

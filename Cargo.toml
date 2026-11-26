@@ -36,6 +36,7 @@ tempfile = "3"
 thiserror = "2"
 tokio = { version = "1", features = ["macros", "rt-multi-thread", "net"] }
 ts-rs = { version = "11", features = ["serde-json-impl"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 zornu-server = { path = "crates/zornu-server" }
 zornu-types = { path = "crates/zornu-types" }
