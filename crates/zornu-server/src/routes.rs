@@ -529,13 +529,13 @@ async fn update(State(state): State<AppState>) -> HttpResult<impl IntoResponse> 
     ))
 }
 
-/// 用户在 Spotlight 显式点击「检查版本更新」时触发的手动检查。
+/// 用户在侧栏或 Spotlight 显式点击「检查更新」时触发的实时检查（绕过 12 小时本地缓存）。
 async fn check_update(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
     Ok(Json(
         state
             .inner
             .updater
-            .check(false)
+            .refresh()
             .await
             .map_err(anyhow::Error::from)?,
     ))

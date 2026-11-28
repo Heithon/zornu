@@ -98,6 +98,15 @@ impl Updater {
     }
 
     pub async fn check(&self, automatic: bool) -> Result<UpdateStatus> {
+        self.check_inner(automatic, true).await
+    }
+
+    /// 忽略本地 12 小时缓存，实时请求远端 Release 元数据并刷新缓存。
+    pub async fn refresh(&self) -> Result<UpdateStatus> {
+        self.check_inner(false, false).await
+    }
+
+    async fn check_inner(&self, automatic: bool, allow_cache: bool) -> Result<UpdateStatus> {
         let pending = self.pending_restart.lock().await;
         if let Some(applied) = pending.as_ref() {
             return Ok(applied.clone());
@@ -105,7 +114,7 @@ impl Updater {
         if automatic && !self.enabled()? {
             return Ok(self.status(UpdateState::Disabled, None));
         }
-        if let Some(cache) = self.cache()? {
+        if allow_cache && let Some(cache) = self.cache()? {
             let now = now()?;
             if cache.checked_at <= now && now - cache.checked_at < TTL {
                 return self.version_status(&cache.latest);

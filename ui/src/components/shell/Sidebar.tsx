@@ -1,5 +1,6 @@
+import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Film, Gamepad2, KeyRound, LayoutGrid, Moon, Plus, Shapes, Sun } from "lucide-react";
+import { Clapperboard, Film, Gamepad2, KeyRound, LayoutGrid, Moon, Plus, RefreshCw, Shapes, Sun } from "lucide-react";
 import { api } from "../../api/client";
 import { qk, useHealth, useProjects, useProviders, useStats, useUpdate } from "../../api/queries";
 import { errorText } from "../../lib/format";
@@ -25,6 +26,8 @@ export function Sidebar() {
   const update = useUpdate().data;
   const providers = useProviders().data ?? [];
   const client = useQueryClient();
+  const [checkingUpdate, setCheckingUpdate] = useState(false);
+  const [applyingUpdate, setApplyingUpdate] = useState(false);
 
   const roleCond = filters.find((f) => f.dim === "role");
   const singleRole =
@@ -33,13 +36,39 @@ export function Sidebar() {
   const connected = health.isSuccess;
   const total = stats?.total ?? 0;
 
+  async function checkUpdateNow() {
+    if (checkingUpdate) return;
+    setCheckingUpdate(true);
+    try {
+      const status = await api.checkUpdate();
+      client.setQueryData(qk.update, status);
+      if (status.state === "available") {
+        toast(`发现新版本 v${status.latest ?? ""}，点击「可更新」即可一键升级`);
+      } else if (status.state === "offline") {
+        toast("无法连接 GitHub Releases，请检查网络后重试");
+      } else if (status.state === "applied") {
+        toast(`已更新至 v${status.latest ?? ""}，重启服务后生效`);
+      } else {
+        toast(`当前已是最新版本 v${status.current}`);
+      }
+    } catch (error) {
+      toast(`检查更新失败：${errorText(error)}`);
+    } finally {
+      setCheckingUpdate(false);
+    }
+  }
+
   async function applyUpdate() {
+    if (applyingUpdate) return;
+    setApplyingUpdate(true);
     try {
       const status = await api.applyUpdate();
       client.setQueryData(qk.update, status);
       toast("已从 GitHub Release 校验 SHA-256 并替换二进制，重启后生效");
     } catch (error) {
       toast(`更新失败：${errorText(error)}`);
+    } finally {
+      setApplyingUpdate(false);
     }
   }
 
@@ -166,17 +195,48 @@ export function Sidebar() {
           }}
         >
           <span className="mono">v{health.data?.version ?? "—"}</span>
-          {update?.state === "available" && (
+          {update?.state === "applied" ? (
+            <span className="pill ok">已更新 v{update.latest} · 重启生效</span>
+          ) : update?.state === "available" ? (
             <button
               type="button"
               className="pill info"
+              disabled={applyingUpdate}
               onClick={() => void applyUpdate()}
               title="从 GitHub Releases 下载并替换单文件二进制"
             >
-              可更新 v{update.latest}
+              {applyingUpdate ? "正在升级…" : `可更新 v${update.latest}`}
+            </button>
+          ) : (
+            <button
+              type="button"
+              className="btn-ghost"
+              disabled={checkingUpdate || !connected}
+              onClick={() => void checkUpdateNow()}
+              title="实时连接 GitHub Releases 检查是否有新版本"
+              style={{
+                display: "inline-flex",
+                alignItems: "center",
+                gap: 4,
+                padding: "2px 6px",
+                borderRadius: 5,
+                border: "none",
+                background: "transparent",
+                color: "var(--ink-3)",
+                fontSize: 11,
+                cursor: checkingUpdate || !connected ? "default" : "pointer",
+              }}
+            >
+              <RefreshCw
+                style={{
+                  width: 11,
+                  height: 11,
+                  animation: checkingUpdate ? "spin 0.9s linear infinite" : undefined,
+                }}
+              />
+              <span>{checkingUpdate ? "检查中…" : "检查更新"}</span>
             </button>
           )}
-          {update?.state === "applied" && <span className="pill ok">已更新 v{update.latest} · 重启生效</span>}
         </div>
       </div>
     </aside>

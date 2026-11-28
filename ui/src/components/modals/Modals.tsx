@@ -539,7 +539,13 @@ function SpotlightBody() {
             .checkUpdate()
             .then((u) => {
               client.setQueryData(qk.update, u);
-              s.toast(u.state === "available" ? `发现新版本 v${u.latest ?? ""}，可在左下角一键更新` : `当前版本 v${u.current}`);
+              s.toast(
+                u.state === "available"
+                  ? `发现新版本 v${u.latest ?? ""}，可在左下角一键更新`
+                  : u.state === "offline"
+                    ? "无法连接 GitHub Releases，请检查网络后重试"
+                    : `当前已是最新版本 v${u.current}`,
+              );
             })
             .catch((e) => s.toast(`检查更新失败：${errorText(e)}`));
         },
