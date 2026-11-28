@@ -16,10 +16,11 @@ Phase 2 提供本机项目监听、阶段推送、批注存储、受控执行、
 
 当用户要求你安装或配置 ZORNU 时，**严禁默认克隆源码或安装 Rust / Node 工具链从头编译**，请严格按以下 5 步为用户完成零门槛部署：
 
-1. **先向用户确认「中央资产母库目录」（`ZORNU_HOME`）**
-   - 向用户说明：ZORNU 会把入库的 3D 模型、音视频、代码组件与 SQLite 索引集中存放在 `ZORNU_HOME`（具体创作工程不放里面）。
-   - 询问用户使用默认位置（Windows 为 `%USERPROFILE%\.zornu`，macOS / Linux 为 `~/.zornu`），还是指定大容量磁盘路径（如 Windows 的 `D:\ZornuLibrary`）。
-   - 创建该目录；若用户选择了自定义路径，将其写入用户级持久环境变量：
+1. **先探测本机磁盘剩余空间，推荐大容量盘并向用户确认「中央资产母库目录」（`ZORNU_HOME`）**
+   - 先检查本机各磁盘分区的可用空间（Windows 可执行 `Get-CimInstance Win32_LogicalDisk -Filter "DriveType=3"`，macOS / Linux 可执行 `df -h`）。
+   - 向用户说明：一台电脑只需一个中央母库 `ZORNU_HOME`，用于集中存放所有入库的 3D 模型、贴图、音视频素材、代码组件与 `zornu.db`（具体创作工程目录不放里面）；由于多媒体与 3D 资产体积增长较快，**优先推荐放在剩余空间最充足的非系统数据盘**（例如 Windows 上优先推荐空间充裕的 `D:\Zornu`，避免挤占 C 盘系统空间；单分区设备再使用默认的 `~/.zornu`）。
+   - 列出各盘剩余空间与你的推荐路径，**等待用户确认或指定具体目录后再继续执行后续步骤**。
+   - 用户确认后创建该目录；若路径非默认的 `~/.zornu`，将其写入用户级持久环境变量：
      - Windows（PowerShell）：`[Environment]::SetEnvironmentVariable("ZORNU_HOME", "<资产母库绝对路径>", "User")`
      - macOS / Linux：将 `export ZORNU_HOME="<资产母库绝对路径>"` 写入 `~/.zshrc` 或 `~/.bashrc`（避免重复追加）。
 
@@ -33,8 +34,12 @@ Phase 2 提供本机项目监听、阶段推送、批注存储、受控执行、
      - Windows：安装到 `%LOCALAPPDATA%\Programs\zornu\zornu.exe`，若该目录不在用户 `PATH` 中则追加至用户级 `PATH`。
      - macOS / Linux：安装到 `~/.local/bin/zornu` 并执行 `chmod +x`，确保 `~/.local/bin` 在 `PATH` 中。
 
-3. **在当前 Agent 客户端注册 MCP 服务（固定传入 `ZORNU_HOME`）**
-   - 将 `zornu mcp` 写入当前 Agent 的全局 MCP 配置文件（显式带上 `zornu` 绝对路径与 `ZORNU_HOME`，确保无需重启宿主终端即可立即对齐同一个资产库）：
+3. **在当前 Agent 客户端注册 MCP 服务（固定传入 `ZORNU_HOME`，保留已有服务）**
+   - 按增量合并方式将 `zornu mcp` 写入宿主全局 MCP 配置（切勿覆盖或打印用户已有的其他服务密钥），显式带上 `zornu` 绝对路径与 `ZORNU_HOME`：
+     - **Antigravity**：`~/.gemini/config/mcp_config.json`
+     - **Cursor**：`~/.cursor/mcp.json`
+     - **Claude Code**：执行 `claude mcp add --scope user zornu -e ZORNU_HOME="<资产母库绝对路径>" -- "<zornu可执行文件绝对路径>" mcp`
+     - **Codex**：在 `~/.codex/config.toml` 追加 `[mcp_servers.zornu]`
      ```json
      {
        "mcpServers": {
@@ -48,7 +53,6 @@ Phase 2 提供本机项目监听、阶段推送、批注存储、受控执行、
        }
      }
      ```
-   - 若宿主为 Claude Code CLI，可直接运行：`claude mcp add --scope user zornu -e ZORNU_HOME="<资产母库绝对路径>" -- "<zornu可执行文件绝对路径>" mcp`。
 
 4. **安装创作者业务 Skills（推荐）**
    - 将本仓库 `skills/zornu-onboarder`（原始 3D / 音视频 / 代码探针、密钥剥离与打包回流）和 `skills/zornu-producer`（模板检索、物理复制、阶段交片与多模态批注返工）下载或复制到用户全局技能目录（如 `~/.agents/skills/` 或 `~/.claude/skills/`）。
