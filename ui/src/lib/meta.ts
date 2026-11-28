@@ -32,7 +32,6 @@ import type {
   Category,
   ControlledTag,
   DeliverableItem,
-  MatchMode,
   Modality,
   ProjectSnapshot,
   Selection,
@@ -158,56 +157,21 @@ export function dimOptions(key: DimKey, tags: readonly ControlledTag[]): DimOpti
   }
 }
 
-export function extract(asset: AssetSummary, key: DimKey): string[] {
+/** 映射至后端 AssetStats.facets 的键名。 */
+export function facetStatKey(key: DimKey, value: string): string {
   switch (key) {
     case "form":
-      return [asset.form];
     case "role":
-      return [asset.role];
     case "cat":
-      return [asset.category];
     case "mod":
-      return [asset.modality];
     case "project":
-      return [asset.project_count > 0 ? "mounted" : "unmounted"];
+      return `${key}:${value}`;
     case "domain":
     case "style":
     case "mood":
     case "spec":
-      return asset.tags.filter((t) => t.startsWith(`${dim(key).facet}:`));
+      return `tag:${value}`;
   }
-}
-
-export function matchCond(asset: AssetSummary, cond: Cond): boolean {
-  if (!cond.values.length) return true;
-  const own = extract(asset, cond.dim);
-  if (cond.op === "not_in") return cond.values.every((v) => !own.includes(v));
-  if (cond.op === "all") return cond.values.every((v) => own.includes(v));
-  return cond.values.some((v) => own.includes(v));
-}
-
-export function matchText(asset: AssetSummary, q: string): boolean {
-  if (!q) return true;
-  const hay = `${asset.name} ${asset.summary} ${asset.id} ${asset.category} ${FORM_META[asset.form].label} ${
-    ROLE_META[asset.role].label
-  } ${MOD_META[asset.modality]} ${asset.tags.join(" ")}`.toLowerCase();
-  return hay.includes(q.toLowerCase());
-}
-
-/** 本地计数使用与后端相同的组合语义，用于浮层选项旁的命中数。 */
-export function filterLocal(
-  assets: readonly AssetSummary[],
-  conds: readonly Cond[],
-  mode: MatchMode,
-  q: string,
-  ignore?: DimKey,
-): AssetSummary[] {
-  const active = conds.filter((c) => c.values.length && c.dim !== ignore);
-  return assets.filter((a) => {
-    if (!matchText(a, q)) return false;
-    if (!active.length) return true;
-    return mode === "any" ? active.some((c) => matchCond(a, c)) : active.every((c) => matchCond(a, c));
-  });
 }
 
 function select<T>(op: CondOp, values: T[]): Selection<T> {

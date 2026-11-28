@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import type { Cond, DimKey } from "./lib/meta";
-import type { FeedbackAnchor, MatchMode } from "./types/generated";
+import type { FeedbackAnchor, MatchMode, ProjectEntry } from "./types/generated";
 
 export type View = "assets" | "project";
 export type AnnTool = "browse" | "pin" | "rect" | "arrow" | "pen" | "eyedropper" | "ruler" | "pin3d";
@@ -15,11 +15,12 @@ export interface Draft {
   itemId: string;
   anchor: FeedbackAnchor;
   note: string;
-  /** 基于 Demo 实时抓拍图而非交付物文件绘制。 */
-  capture: boolean;
+  /** Demo 实时抓拍创建草稿瞬间冻结的原始 PNG 数据，避免后续返回试玩或再次抓拍串帧。 */
+  captureBlob?: Blob;
 }
 
 export interface Capture {
+  blob: Blob;
   url: string;
   width: number;
   height: number;
@@ -33,11 +34,8 @@ export interface ToastItem {
 
 export interface CommandConfirm {
   projectId: string;
-  entryId: string;
-  label: string;
-  command: string;
-  url: string | null;
-  dir: string;
+  workspaceDir: string;
+  entry: ProjectEntry & { kind: "command" };
 }
 
 interface Seek {
@@ -69,6 +67,7 @@ interface Store {
   inspTab: "spec" | "guide";
   vpMode: VpMode | null;
   modal: ModalName | null;
+  droppedFile: File | null;
   confirm: CommandConfirm | null;
   running: Record<string, boolean>;
   picker: DOMRect | null;
@@ -83,7 +82,7 @@ interface Store {
   selectItem: (itemId: string, tool?: AnnTool) => void;
   setTool: (tool: AnnTool) => void;
   select: (key: string | null) => void;
-  addDraft: (draft: Omit<Draft, "key" | "note" | "capture"> & { capture?: boolean }) => void;
+  addDraft: (draft: Omit<Draft, "key" | "note">) => void;
   updateDraft: (key: string, note: string) => void;
   removeDraft: (key: string) => void;
   clearDrafts: (projectId: string, cpId: string) => void;
@@ -105,6 +104,8 @@ interface Store {
   setVpMode: (mode: VpMode) => void;
 
   openModal: (modal: ModalName) => void;
+  openImportWithFile: (file: File | null) => void;
+  consumeDroppedFile: () => void;
   closeModal: () => void;
   setConfirm: (confirm: CommandConfirm | null) => void;
   setRunning: (key: string, running: boolean) => void;
@@ -143,6 +144,7 @@ export const useStore = create<Store>()((set, get) => ({
   inspTab: "guide",
   vpMode: null,
   modal: null,
+  droppedFile: null,
   confirm: null,
   running: {},
   picker: null,
@@ -174,7 +176,7 @@ export const useStore = create<Store>()((set, get) => ({
   select: (selected) => set({ selected }),
   addDraft: (draft) => {
     const key = `draft-${++draftSeq}`;
-    set((s) => ({ drafts: [...s.drafts, { ...draft, capture: draft.capture ?? false, key, note: "" }], selected: key }));
+    set((s) => ({ drafts: [...s.drafts, { ...draft, key, note: "" }], selected: key }));
   },
   updateDraft: (key, note) => set((s) => ({ drafts: s.drafts.map((d) => (d.key === key ? { ...d, note } : d)) })),
   removeDraft: (key) =>
@@ -242,7 +244,9 @@ export const useStore = create<Store>()((set, get) => ({
   setVpMode: (vpMode) => set({ vpMode }),
 
   openModal: (modal) => set({ modal, picker: null, filterPop: null }),
-  closeModal: () => set({ modal: null, confirm: null }),
+  openImportWithFile: (droppedFile) => set({ modal: "import", droppedFile, picker: null, filterPop: null }),
+  consumeDroppedFile: () => set({ droppedFile: null }),
+  closeModal: () => set({ modal: null, droppedFile: null, confirm: null }),
   setConfirm: (confirm) => set({ confirm }),
   setRunning: (key, running) => set((s) => ({ running: { ...s.running, [key]: running } })),
   setPicker: (picker) => set({ picker, filterPop: null }),

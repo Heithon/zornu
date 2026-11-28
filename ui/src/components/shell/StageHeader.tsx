@@ -1,17 +1,16 @@
 import { ExternalLink, Play, Plus, Search, Send, Square } from "lucide-react";
-import { api } from "../../api/client";
-import { useFeedback, useLibrary, useProject, useSearch } from "../../api/queries";
+import { ApiError, api } from "../../api/client";
+import { useFeedback, useProject, useRefreshProject, useStats } from "../../api/queries";
 import { cpCode, errorText } from "../../lib/format";
 import { ROLE_META, toFilters, type Cond } from "../../lib/meta";
 import { useStore } from "../../store";
 import type { AssetRole, ProjectEntry, ProjectSnapshot, SearchRequest } from "../../types/generated";
 
-export function searchRequest(query: string, filters: readonly Cond[], matchMode: "all" | "any"): SearchRequest {
+export function searchBase(query: string, filters: readonly Cond[], matchMode: "all" | "any"): Omit<SearchRequest, "limit" | "offset"> {
   return {
     ...(query.trim() ? { query: query.trim() } : {}),
     filters: toFilters(filters),
     match_mode: matchMode,
-    limit: 500,
   };
 }
 
@@ -25,20 +24,20 @@ function AssetHeader() {
   const filters = useStore((s) => s.filters);
   const matchMode = useStore((s) => s.matchMode);
   const { setQuery, openModal } = useStore.getState();
-  const library = useLibrary().data ?? [];
-  const result = useSearch(searchRequest(query, filters, matchMode)).data ?? [];
+  const stats = useStats(searchBase(query, filters, matchMode)).data;
   const roleCond = filters.find((f) => f.dim === "role");
   const role =
     roleCond && roleCond.op === "in" && roleCond.values.length === 1 && matchMode === "all"
       ? (roleCond.values[0] as AssetRole | undefined)
       : undefined;
-  const total = library.length;
+  const total = stats?.total ?? 0;
+  const matched = stats?.matched ?? 0;
   return (
     <>
       <div className="header-left">
         <h1 className="view-title">{role ? ROLE_META[role].label : "全部资产"}</h1>
         <span className="view-count mono">
-          {result.length === total ? `${total} 项` : `${result.length} / ${total} 项`}
+          {matched === total ? `${total} 项` : `${matched} / ${total} 项`}
         </span>
       </div>
       <div className="header-right">
@@ -67,10 +66,11 @@ export function entryKey(projectId: string, entryId: string) {
   return `${projectId}/${entryId}`;
 }
 
-/** 外部入口零自动执行：command 先展示明文命令与工作目录，由用户确认后才启动。 */
+/** 外部入口零自动执行：command 先展示明文命令与工作目录，服务端核对快照无变更后才启动。 */
 export function useEntryAction() {
   const { setConfirm, setRunning, toast, selectItem } = useStore.getState();
   const running = useStore((s) => s.running);
+  const refresh = useRefreshProject();
   return {
     running,
     trigger: async (project: ProjectSnapshot, entry: ProjectEntry) => {
@@ -78,9 +78,10 @@ export function useEntryAction() {
       const key = entryKey(id, entry.id);
       if (entry.kind === "file") {
         try {
-          await api.launch(id, entry.id);
+          await api.launch(id, entry.id, { workspace_dir: project.workspace_dir, entry });
           toast(`已打开 ${entry.target}`);
         } catch (error) {
+          if (error instanceof ApiError && error.status === 409) refresh(id);
           toast(`无法打开：${errorText(error)}`);
         }
         return;
@@ -97,11 +98,8 @@ export function useEntryAction() {
       }
       setConfirm({
         projectId: id,
-        entryId: entry.id,
-        label: entry.label,
-        command: entry.command,
-        url: entry.url ?? null,
-        dir: project.workspace_dir,
+        workspaceDir: project.workspace_dir,
+        entry,
       });
       const linked = project.manifest.checkpoints[0]?.items.find((i) => i.kind === "link" && i.entry_id === entry.id);
       if (linked) selectItem(linked.id);

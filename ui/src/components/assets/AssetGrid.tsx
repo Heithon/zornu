@@ -1,11 +1,11 @@
 import { FolderOpen, Plus } from "lucide-react";
-import { useEffect } from "react";
-import { useSearch } from "../../api/queries";
+import { useEffect, useMemo, useRef } from "react";
+import { useInfiniteSearch, useStats } from "../../api/queries";
 import { FORM_META, MOD_META, ROLE_META, shapeOf, uidOf } from "../../lib/meta";
 import { useStore } from "../../store";
 import { Mascot } from "../brand";
-import { PreviewCanvas } from "../common";
-import { searchRequest } from "../shell/StageHeader";
+import { AssetThumb } from "../common";
+import { searchBase } from "../shell/StageHeader";
 
 const GRID_MIN = ["156px", "192px", "232px", "280px", "336px"];
 
@@ -17,9 +17,12 @@ export function AssetGrid() {
   const scale = useStore((s) => s.scale);
   const selectedUid = useStore((s) => s.selectedUid);
   const { pickAsset, resetFilters, openModal } = useStore.getState();
-  const result = useSearch(searchRequest(query, filters, matchMode));
-  const list = result.data ?? [];
+  const base = useMemo(() => searchBase(query, filters, matchMode), [query, filters, matchMode]);
+  const result = useInfiniteSearch(base);
+  const stats = useStats(base).data;
+  const list = useMemo(() => result.data?.pages.flat() ?? [], [result.data]);
   const density = scale <= 2 ? "density-compact" : scale >= 4 ? "density-large" : "density-std";
+  const sentinel = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     document.documentElement.style.setProperty("--grid-min", GRID_MIN[scale - 1] ?? "232px");
@@ -27,8 +30,24 @@ export function AssetGrid() {
 
   useEffect(() => {
     const [first] = list;
-    if (first && (!selectedUid || !list.some((a) => uidOf(a) === selectedUid))) pickAsset(uidOf(first));
+    if (first && selectedUid === null) pickAsset(uidOf(first));
   }, [list, selectedUid, pickAsset]);
+
+  const { hasNextPage, isFetchingNextPage, fetchNextPage } = result;
+  useEffect(() => {
+    const node = sentinel.current;
+    if (!node || !hasNextPage) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) {
+          void fetchNextPage();
+        }
+      },
+      { rootMargin: "240px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [hasNextPage, isFetchingNextPage, fetchNextPage, list.length, layout]);
 
   if (result.isError) {
     return (
@@ -75,79 +94,97 @@ export function AssetGrid() {
     );
   }
 
+  const moreControl = hasNextPage ? (
+    <div ref={sentinel} className="load-more-row">
+      <button
+        type="button"
+        className="btn btn-soft btn-sm mono"
+        disabled={isFetchingNextPage}
+        onClick={() => void fetchNextPage()}
+      >
+        {isFetchingNextPage
+          ? "正在加载更多资产…"
+          : `加载更多（已显示 ${list.length}${stats ? ` / ${stats.matched}` : ""} 项）`}
+      </button>
+    </div>
+  ) : null;
+
   if (layout === "list") {
     return (
-      <div className={`asset-list ${density}`}>
-        <div className="list-head">
-          <span>资产名称</span>
-          <span>形态</span>
-          <span>角色 · 分类</span>
-          <span>格式</span>
-          <span>标签</span>
-          <span>使用项目</span>
-        </div>
-        {list.map((a) => {
-          const uid = uidOf(a);
-          const fm = FORM_META[a.form];
-          const rm = ROLE_META[a.role];
-          const tags = a.tags.map((t) => t.slice(t.indexOf(":") + 1));
-          return (
-            <div key={uid} className={`list-row ${selectedUid === uid ? "selected" : ""}`} onClick={() => pickAsset(uid)}>
-              <div className="list-name-cell">
-                <div className="list-thumb">
-                  <PreviewCanvas shape={shapeOf(a)} scrub />
-                </div>
-                <div className="list-title-wrap">
-                  <div className="list-title">
-                    {a.name}{" "}
-                    <span className="mono" style={{ color: "var(--ink-3)", fontWeight: 400, fontSize: 10.5, marginLeft: 4 }}>
-                      v{a.version}
-                    </span>
+      <>
+        <div className={`asset-list ${density}`}>
+          <div className="list-head">
+            <span>资产名称</span>
+            <span>形态</span>
+            <span>角色 · 分类</span>
+            <span>格式</span>
+            <span>标签</span>
+            <span>使用项目</span>
+          </div>
+          {list.map((a) => {
+            const uid = uidOf(a);
+            const fm = FORM_META[a.form];
+            const rm = ROLE_META[a.role];
+            const tags = a.tags.map((t) => t.slice(t.indexOf(":") + 1));
+            return (
+              <div key={uid} className={`list-row ${selectedUid === uid ? "selected" : ""}`} onClick={() => pickAsset(uid)}>
+                <div className="list-name-cell">
+                  <div className="list-thumb">
+                    <AssetThumb uid={uid} shape={shapeOf(a)} scrub />
                   </div>
-                  <div className="list-sub">{a.summary}</div>
+                  <div className="list-title-wrap">
+                    <div className="list-title">
+                      {a.name}{" "}
+                      <span className="mono" style={{ color: "var(--ink-3)", fontWeight: 400, fontSize: 10.5, marginLeft: 4 }}>
+                        v{a.version}
+                      </span>
+                    </div>
+                    <div className="list-sub">{a.summary}</div>
+                  </div>
+                </div>
+                <div>
+                  <span className="pill neutral">
+                    <fm.icon className="lu lu-sm" />
+                    <span>{fm.label}</span>
+                  </span>
+                </div>
+                <div className="role-inline">
+                  <rm.icon className="lu lu-sm" />
+                  <span>
+                    {rm.label} · {a.category}
+                  </span>
+                </div>
+                <div className="mono" style={{ fontSize: 11, color: "var(--ink-2)" }}>
+                  {MOD_META[a.modality]}
+                </div>
+                <div className="list-tags-cell">
+                  {tags.slice(0, 3).map((t) => (
+                    <span key={t} className="micro-tag">
+                      {t}
+                    </span>
+                  ))}
+                  {tags.length > 3 && (
+                    <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-3)" }}>
+                      +{tags.length - 3}
+                    </span>
+                  )}
+                </div>
+                <div>
+                  {a.project_count ? (
+                    <span style={{ color: "var(--ink-2)", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <FolderOpen className="lu lu-sm" />
+                      <span>{a.project_count} 个项目</span>
+                    </span>
+                  ) : (
+                    <span style={{ color: "var(--ink-4)" }}>—</span>
+                  )}
                 </div>
               </div>
-              <div>
-                <span className="pill neutral">
-                  <fm.icon className="lu lu-sm" />
-                  <span>{fm.label}</span>
-                </span>
-              </div>
-              <div className="role-inline">
-                <rm.icon className="lu lu-sm" />
-                <span>
-                  {rm.label} · {a.category}
-                </span>
-              </div>
-              <div className="mono" style={{ fontSize: 11, color: "var(--ink-2)" }}>
-                {MOD_META[a.modality]}
-              </div>
-              <div className="list-tags-cell">
-                {tags.slice(0, 3).map((t) => (
-                  <span key={t} className="micro-tag">
-                    {t}
-                  </span>
-                ))}
-                {tags.length > 3 && (
-                  <span className="mono" style={{ fontSize: 10.5, color: "var(--ink-3)" }}>
-                    +{tags.length - 3}
-                  </span>
-                )}
-              </div>
-              <div>
-                {a.project_count ? (
-                  <span style={{ color: "var(--ink-2)", fontSize: 11, display: "inline-flex", alignItems: "center", gap: 4 }}>
-                    <FolderOpen className="lu lu-sm" />
-                    <span>{a.project_count} 个项目</span>
-                  </span>
-                ) : (
-                  <span style={{ color: "var(--ink-4)" }}>—</span>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </div>
+            );
+          })}
+        </div>
+        {moreControl}
+      </>
     );
   }
 
@@ -160,7 +197,7 @@ export function AssetGrid() {
         return (
           <article key={uid} className={`asset-card ${selectedUid === uid ? "selected" : ""}`} onClick={() => pickAsset(uid)}>
             <div className="card-preview">
-              <PreviewCanvas shape={shapeOf(a)} scrub />
+              <AssetThumb uid={uid} shape={shapeOf(a)} scrub />
               <span className="badge-overlay tl">
                 <fm.icon className="lu lu-sm" />
                 <span>{fm.label}</span>
@@ -191,6 +228,7 @@ export function AssetGrid() {
           </article>
         );
       })}
+      {moreControl}
     </div>
   );
 }

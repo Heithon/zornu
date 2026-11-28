@@ -1,5 +1,6 @@
 import { CircleCheck } from "lucide-react";
-import { useEffect, useLayoutEffect, useRef, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
+import { assetPreviewUrl } from "../api/client";
 import { drawPreview, type PreviewOptions } from "../lib/draw";
 import type { Shape } from "../lib/meta";
 import { useStore, type ModalName } from "../store";
@@ -115,6 +116,34 @@ export function PreviewCanvas({
         <i ref={bar} />
       </div>
     </>
+  );
+}
+
+/** 优先加载资产包内 previews/ 真实缩略图，缺失时回退为程序化线框。 */
+export function AssetThumb({
+  uid,
+  shape,
+  p = 0.35,
+  scrub = false,
+}: {
+  uid: string;
+  shape: Shape;
+  p?: number;
+  scrub?: boolean;
+}) {
+  const [failedUid, setFailedUid] = useState<string | null>(null);
+  if (failedUid === uid) {
+    return <PreviewCanvas shape={shape} p={p} scrub={scrub} />;
+  }
+  return (
+    <img
+      className="asset-cover-img"
+      src={assetPreviewUrl(uid)}
+      alt=""
+      loading="lazy"
+      draggable={false}
+      onError={() => setFailedUid(uid)}
+    />
   );
 }
 

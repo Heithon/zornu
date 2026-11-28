@@ -1,6 +1,7 @@
 import { Brackets, MapPin, MousePointer, MoveUpRight, Pause, PenTool, Pipette, Play, Ruler, Square, StepBack, StepForward, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { projectFileUrl } from "../../api/client";
+import { useMediaProbe } from "../../api/queries";
 import { MARK, samplePixel, type FrameSource } from "../../lib/annotate";
 import { anchorLabel, tc } from "../../lib/format";
 import { useStore, type AnnTool } from "../../store";
@@ -203,6 +204,7 @@ export function Stage2D({
   natural,
   source,
   anns,
+  videoTimeSec,
   videoFrame,
   onCommit,
   onIdleClick,
@@ -212,7 +214,8 @@ export function Stage2D({
   natural: { w: number; h: number } | null;
   source: () => FrameSource | null;
   anns: AnnView[];
-  videoFrame?: VideoFrameRef;
+  videoTimeSec?: number | null;
+  videoFrame?: VideoFrameRef | null;
   onCommit: (shape: Shape2d) => void;
   onIdleClick?: () => void;
   hud?: ReactNode;
@@ -280,8 +283,15 @@ export function Stage2D({
 
   const visible = anns.filter((a) => {
     if (a.anchor.kind !== "spatial2d") return false;
-    if (!videoFrame) return true;
-    return a.anchor.video_frame != null && Math.abs(a.anchor.video_frame.frame - videoFrame.frame) <= 4;
+    if (videoTimeSec === undefined) return true;
+    if (videoTimeSec === null) return false;
+    if (videoFrame && a.anchor.video_frame) {
+      return Math.abs(a.anchor.video_frame.frame - videoFrame.frame) <= 4;
+    }
+    if (a.anchor.video_frame) {
+      return Math.abs(a.anchor.video_frame.time_sec - videoTimeSec) <= 0.16;
+    }
+    return true;
   });
   const cursor = tool !== "browse" ? "crosshair" : "";
 
@@ -344,37 +354,74 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
   const [playing, setPlaying] = useState(false);
   const [sec, setSec] = useState(0);
   const [duration, setDuration] = useState(item.kind === "video" ? (item.duration_sec ?? 0) : 0);
+  const [measuredFps, setMeasuredFps] = useState<number | null>(null);
   const [rangeStart, setRangeStart] = useState<number | null>(null);
   const [highlight, setHighlight] = useState<[number, number] | null>(null);
+  const lastMediaTime = useRef<number | null>(null);
   const seek = useStore((s) => s.seek);
   const { addDraft, setTool, toast } = useStore.getState();
-  const fps = item.kind === "video" ? (item.fps ?? 30) : 30;
-  const frame = Math.floor(sec * fps + 1e-3);
+
+  const manifestFps = item.kind === "video" && item.fps != null && item.fps > 0 ? item.fps : null;
+  const probe = useMediaProbe(
+    item.kind === "video" && manifestFps === null ? project.manifest.project_id : null,
+    item.kind === "video" ? item.path : null,
+  );
+  const probedFps = probe.data?.fps != null && probe.data.fps > 0 ? probe.data.fps : null;
+  const fps = manifestFps ?? probedFps ?? measuredFps;
+  const frame = fps !== null ? Math.floor(sec * fps + 1e-3) : null;
   const own = anns.filter((a) => a.itemId === item.id);
+
+  useEffect(() => {
+    if (!duration && probe.data?.duration_sec != null && probe.data.duration_sec > 0) {
+      setDuration(probe.data.duration_sec);
+    }
+  }, [duration, probe.data]);
 
   const goto = useCallback(
     (target: number) => {
       const node = video.current;
       if (!node) return;
       node.pause();
-      node.currentTime = Math.max(0, Math.min(target, (node.duration || duration) - 1 / fps));
+      const tailPad = fps !== null ? 1 / fps : 0.001;
+      const cap = Math.max(0, (node.duration || duration) - tailPad);
+      node.currentTime = Math.max(0, Math.min(target, cap));
       setSec(node.currentTime);
     },
     [duration, fps],
   );
-  const step = useCallback((delta: number) => goto((frame + delta + 0.25) / fps), [frame, fps, goto]);
+
+  const step = useCallback(
+    (delta: number) => {
+      if (fps !== null && frame !== null) {
+        goto((frame + delta + 0.25) / fps);
+      } else {
+        goto(sec + delta * 0.04);
+      }
+    },
+    [fps, frame, goto, sec],
+  );
 
   useEffect(() => {
     const node = video.current;
     if (!node || !playing) return;
     let handle = 0;
-    const tick = () => {
-      setSec(node.currentTime);
+    const tick = (_now: DOMHighResTimeStamp, meta: VideoFrameCallbackMetadata) => {
+      setSec(meta.mediaTime);
+      if (lastMediaTime.current !== null) {
+        const dt = meta.mediaTime - lastMediaTime.current;
+        if (dt > 0.004 && dt < 0.25 && fps === null) {
+          setMeasuredFps(Math.round((1 / dt) * 100) / 100);
+        }
+      }
+      lastMediaTime.current = meta.mediaTime;
       handle = node.requestVideoFrameCallback(tick);
     };
     handle = node.requestVideoFrameCallback(tick);
-    return () => node.cancelVideoFrameCallback(handle);
-  }, [playing]);
+    return () => {
+      lastMediaTime.current = null;
+      node.cancelVideoFrameCallback(handle);
+    };
+  }, [playing, fps]);
 
   useEffect(() => {
     if (!seek || seek.itemId !== item.id) return;
@@ -423,6 +470,10 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
     window.addEventListener("mouseup", up);
   };
   const markRange = () => {
+    if (fps === null) {
+      toast(probe.isPending ? "正在探测媒体真实帧率，请稍候" : "该视频缺少可靠帧率信息，暂无法生成帧区间锚点");
+      return;
+    }
     if (rangeStart === null) {
       video.current?.pause();
       setRangeStart(sec);
@@ -446,7 +497,8 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
       },
     });
   };
-  const videoFrame: VideoFrameRef = { frame, time_sec: Math.round(sec * 1000) / 1000 };
+  const videoFrame: VideoFrameRef | null =
+    frame !== null ? { frame, time_sec: Math.round(sec * 1000) / 1000 } : null;
   const markers = own.flatMap((a) =>
     a.anchor.kind === "spatial2d" && a.anchor.video_frame
       ? [{ a, at: a.anchor.video_frame.time_sec }]
@@ -462,7 +514,8 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
       <Stage2D
         natural={natural}
         anns={own}
-        videoFrame={playing ? { frame: -999, time_sec: 0 } : videoFrame}
+        videoTimeSec={playing ? null : sec}
+        videoFrame={playing ? null : videoFrame}
         media={
           <video
             ref={video}
@@ -491,11 +544,19 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
         onIdleClick={toggle}
         onCommit={(shape) => {
           video.current?.pause();
+          if (fps === null && probe.isPending) {
+            toast("正在探测视频真实帧率，请稍候再标帧");
+            return;
+          }
           addDraft({
             projectId: project.manifest.project_id,
             cpId: cp.id,
             itemId: item.id,
-            anchor: { kind: "spatial2d", video_frame: videoFrame, shape },
+            anchor: {
+              kind: "spatial2d",
+              ...(videoFrame ? { video_frame: videoFrame } : {}),
+              shape,
+            },
           });
         }}
       />
@@ -503,16 +564,16 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
         <button type="button" className="tp-btn" onClick={toggle} title="播放 / 暂停">
           {playing ? <Pause className="lu lu-sm" /> : <Play className="lu lu-sm" />}
         </button>
-        <button type="button" className="tp-btn mono" onClick={() => step(-1)} title="上一帧">
+        <button type="button" className="tp-btn mono" onClick={() => step(-1)} title={fps !== null ? "上一帧" : "后退 40ms"}>
           <StepBack className="lu lu-sm" />
-          <span>-1F</span>
+          <span>{fps !== null ? "-1F" : "-40ms"}</span>
         </button>
-        <button type="button" className="tp-btn mono" onClick={() => step(1)} title="下一帧">
-          <span>+1F</span>
+        <button type="button" className="tp-btn mono" onClick={() => step(1)} title={fps !== null ? "下一帧" : "前进 40ms"}>
+          <span>{fps !== null ? "+1F" : "+40ms"}</span>
           <StepForward className="lu lu-sm" />
         </button>
-        <span className="mono" style={{ fontSize: 11.5, color: "var(--ink)", minWidth: 152 }}>
-          {tc(sec)} · F#{frame}
+        <span className="mono" style={{ fontSize: 11.5, color: "var(--ink)", minWidth: 158 }}>
+          {frame !== null ? `${tc(sec)} · F#${frame}` : probe.isPending ? `${tc(sec)} · 读取帧率…` : tc(sec)}
         </span>
         <div className="tp-scrubber" onMouseDown={scrub}>
           <div className="tp-rail">
@@ -538,7 +599,13 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
             ))}
           </div>
         </div>
-        <button type="button" className="tp-btn" onClick={markRange} title="标记视频时间段区间批注">
+        <button
+          type="button"
+          className="tp-btn"
+          disabled={fps === null}
+          onClick={markRange}
+          title={fps !== null ? "标记视频时间段区间批注" : "缺少帧率信息时无法创建帧区间锚点"}
+        >
           <Brackets className="lu lu-sm" />
           <span>{rangeStart === null ? "区间批注" : `设出点 · 入 ${tc(rangeStart)}`}</span>
         </button>

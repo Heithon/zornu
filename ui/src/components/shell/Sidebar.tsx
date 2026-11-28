@@ -1,7 +1,7 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { Clapperboard, Film, Gamepad2, KeyRound, LayoutGrid, Moon, Plus, Shapes, Sun } from "lucide-react";
 import { api } from "../../api/client";
-import { qk, useHealth, useLibrary, useProjects, useProviders, useUpdate } from "../../api/queries";
+import { qk, useHealth, useProjects, useProviders, useStats, useUpdate } from "../../api/queries";
 import { errorText } from "../../lib/format";
 import { ROLE_META, ROLES } from "../../lib/meta";
 import { useStore } from "../../store";
@@ -10,6 +10,8 @@ import { BrandLockup, Mascot } from "../brand";
 
 export const PROJECT_ICON: Record<ProjectType, typeof Film> = { video: Film, game: Gamepad2, hybrid: Clapperboard };
 
+const ALL_STATS = {};
+
 export function Sidebar() {
   const view = useStore((s) => s.view);
   const projectId = useStore((s) => s.projectId);
@@ -17,7 +19,7 @@ export function Sidebar() {
   const filters = useStore((s) => s.filters);
   const matchMode = useStore((s) => s.matchMode);
   const { openAssets, openProject, setRole, toggleTheme, openModal, toast } = useStore.getState();
-  const library = useLibrary().data ?? [];
+  const stats = useStats(ALL_STATS).data;
   const projects = useProjects().data ?? [];
   const health = useHealth();
   const update = useUpdate().data;
@@ -29,6 +31,7 @@ export function Sidebar() {
     roleCond && roleCond.op === "in" && roleCond.values.length === 1 && matchMode === "all" ? roleCond.values[0] : "all";
   const keyMissing = providers.some(([, status]) => status === "unconfigured" || status === "invalid");
   const connected = health.isSuccess;
+  const total = stats?.total ?? 0;
 
   async function applyUpdate() {
     try {
@@ -54,7 +57,7 @@ export function Sidebar() {
         <button type="button" className={`nav-item ${view === "assets" ? "active" : ""}`} onClick={openAssets}>
           <LayoutGrid className="lu" />
           <span className="hide-narrow">资产库</span>
-          <span className="nav-count num">{library.length}</span>
+          <span className="nav-count num">{total}</span>
         </button>
       </div>
 
@@ -116,7 +119,7 @@ export function Sidebar() {
           <button type="button" className={`nav-item ${singleRole === "all" ? "active" : ""}`} onClick={() => setRole(null)}>
             <Shapes className="lu" />
             <span className="hide-narrow">全部资产</span>
-            <span className="nav-count num">{library.length}</span>
+            <span className="nav-count num">{total}</span>
           </button>
           {ROLES.map((role) => {
             const Icon = ROLE_META[role].icon;
@@ -129,7 +132,7 @@ export function Sidebar() {
               >
                 <Icon className="lu" />
                 <span className="hide-narrow">{ROLE_META[role].label}</span>
-                <span className="nav-count num">{library.filter((a) => a.role === role).length}</span>
+                <span className="nav-count num">{stats?.by_role[role] ?? 0}</span>
               </button>
             );
           })}

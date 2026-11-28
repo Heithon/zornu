@@ -1,7 +1,7 @@
-import { api, projectFileUrl } from "../api/client";
+import { ApiError, api, projectFileUrl } from "../api/client";
 import { useFeedback, useProject } from "../api/queries";
 import { exportDualPng, grabVideoFrame, loadImage, type FrameSource } from "../lib/annotate";
-import { captureKey, useStore, type Capture, type Draft } from "../store";
+import { useStore, type Draft } from "../store";
 import type { Checkpoint, DeliverableItem, FeedbackAnchor, FeedbackNote, ProjectSnapshot } from "../types/generated";
 
 export interface AnnView {
@@ -68,12 +68,11 @@ export function useBoard(): BoardContext | null {
   return { project, cps, cp, item, anns: cp ? annsFor(project, cp, notes, drafts) : [], notes };
 }
 
-async function frameSource(project: ProjectSnapshot, item: DeliverableItem, draft: Draft, capture?: Capture): Promise<FrameSource | null> {
+async function frameSource(project: ProjectSnapshot, item: DeliverableItem, draft: Draft): Promise<FrameSource | null> {
   if (draft.anchor.kind !== "spatial2d") return null;
-  if (draft.capture) {
-    if (!capture) throw new Error("抓拍画面已失效，请重新抓拍");
-    const img = await loadImage(capture.url);
-    return { image: img, width: img.naturalWidth, height: img.naturalHeight };
+  if (draft.captureBlob) {
+    const bitmap = await createImageBitmap(draft.captureBlob);
+    return { image: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() };
   }
   if (item.kind === "image") {
     const img = await loadImage(projectFileUrl(project.manifest.project_id, item.path));
@@ -86,21 +85,39 @@ async function frameSource(project: ProjectSnapshot, item: DeliverableItem, draf
   return null;
 }
 
-/** 提交草稿：2D 锚点同时生成原帧与 #N 合成标注图，由后端原子落盘至 .zornu/feedback/。 */
+/**
+ * 提交草稿：向服务端拉取当前节点最新已持久化序号计算 nextSeq，
+ * 使合成图上的 #N 与数据库 seq_num / ann_N_marked.png 严格一致；并发冲突时自动重绘重试。
+ */
 export async function submitDraft(project: ProjectSnapshot, cp: Checkpoint, ann: AnnView) {
   const draft = ann.draft;
   const item = cp.items.find((i) => i.id === ann.itemId);
   if (!draft || !item) throw new Error("批注草稿已失效");
-  const form = new FormData();
-  form.set("item_id", draft.itemId);
-  form.set("anchor_json", JSON.stringify(draft.anchor));
-  form.set("note", draft.note.trim());
-  const capture = useStore.getState().captures[captureKey(project.manifest.project_id, cp.id, item.id)];
-  const source = await frameSource(project, item, draft, capture);
-  if (source && draft.anchor.kind === "spatial2d") {
-    const { raw, marked } = await exportDualPng(source, draft.anchor.shape, ann.seq);
-    form.set("raw.png", raw, "raw.png");
-    form.set("marked.png", marked, "marked.png");
+  const projectId = project.manifest.project_id;
+  const source = await frameSource(project, item, draft);
+  try {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const latest = await api.feedback(projectId, cp.id);
+      const targetSeq = latest.reduce((m, n) => Math.max(m, n.seq_num), 0) + 1;
+      const form = new FormData();
+      form.set("item_id", draft.itemId);
+      form.set("anchor_json", JSON.stringify(draft.anchor));
+      form.set("note", draft.note.trim());
+      form.set("expected_seq", String(targetSeq));
+      if (source && draft.anchor.kind === "spatial2d") {
+        const { raw, marked } = await exportDualPng(source, draft.anchor.shape, targetSeq);
+        form.set("raw.png", raw, "raw.png");
+        form.set("marked.png", marked, "marked.png");
+      }
+      try {
+        return await api.addFeedback(projectId, cp.id, form);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 409 && attempt === 0) continue;
+        throw error;
+      }
+    }
+    throw new Error("批注序号冲突，请重试");
+  } finally {
+    source?.close?.();
   }
-  return api.addFeedback(project.manifest.project_id, cp.id, form);
 }

@@ -51,7 +51,9 @@ export function Workbench() {
     const drag = (e: DragEvent) => e.preventDefault();
     const drop = (e: DragEvent) => {
       e.preventDefault();
-      if (!(e.target instanceof Element) || !e.target.closest(".drop-area")) useStore.getState().openModal("import");
+      if (!(e.target instanceof Element) || !e.target.closest(".drop-area")) {
+        useStore.getState().openImportWithFile(e.dataTransfer?.files[0] ?? null);
+      }
     };
     window.addEventListener("click", click);
     window.addEventListener("keydown", key);

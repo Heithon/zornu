@@ -1,5 +1,5 @@
-import { Camera, Crosshair, ExternalLink, MousePointer, Play, RotateCcw } from "lucide-react";
-import { useRef } from "react";
+import { Camera, Crosshair, ExternalLink, MousePointer, Play, RotateCcw, RotateCw } from "lucide-react";
+import { useEffect, useRef, useState } from "react";
 import { projectFileUrl } from "../../api/client";
 import { errorText } from "../../lib/format";
 import { captureKey, useStore } from "../../store";
@@ -89,31 +89,44 @@ async function grabTab(target: HTMLElement | null) {
     canvas.getContext("2d")?.drawImage(video, crop.x, crop.y, crop.w, crop.h, 0, 0, canvas.width, canvas.height);
     const blob = await new Promise<Blob | null>((r) => canvas.toBlob(r, "image/png"));
     if (!blob) throw new Error("抓拍失败");
-    return { url: URL.createObjectURL(blob), width: canvas.width, height: canvas.height };
+    return { blob, url: URL.createObjectURL(blob), width: canvas.width, height: canvas.height };
   } finally {
     for (const track of stream.getTracks()) track.stop();
   }
 }
 
-/** Web Demo：受控内嵌试玩，一键抓拍当前画面转入 2D 标注。 */
+/**
+ * Web Demo：内嵌 iframe 常驻挂载（打开弹窗或进入抓拍态仅移出可视区，绝不卸载重置游戏进度），
+ * 且每条抓拍草稿独立冻结创建时的画面 Blob，避免跨次抓拍串帧。
+ */
 export function LinkStudio({ project, cp, item, anns }: StudioProps) {
   const frame = useRef<HTMLIFrameElement>(null);
   const shot = useRef<HTMLImageElement>(null);
-  // 跨源试玩页由浏览器独立合成，弹窗与浮层打开时暂时隐藏以免压住它们（保留试玩状态）。
+  const [frameRev, setFrameRev] = useState(0);
   const overlay = useStore((s) => s.modal !== null || s.confirm !== null || s.credentialUrl !== null);
   const capture = useStore((s) => s.captures[captureKey(project.manifest.project_id, cp.id, item.id)]);
   const { setCapture, setTool, addDraft, toast } = useStore.getState();
   const { running, trigger } = useEntryAction();
+  const entry = item.kind === "link" ? project.manifest.entries.find((e) => e.id === item.entry_id) : undefined;
+  const entryRunning = entry ? running[entryKey(project.manifest.project_id, entry.id)] === true : false;
+  const prevRunning = useRef(entryRunning);
+  useEffect(() => {
+    const started = !prevRunning.current && entryRunning;
+    prevRunning.current = entryRunning;
+    if (!started) return;
+    const timer = window.setTimeout(() => setFrameRev((r) => r + 1), 350);
+    return () => window.clearTimeout(timer);
+  }, [entryRunning]);
   if (item.kind !== "link") return null;
   const key = captureKey(project.manifest.project_id, cp.id, item.id);
   const own = anns.filter((a) => a.itemId === item.id);
-  const entry = project.manifest.entries.find((e) => e.id === item.entry_id);
   const safeUrl = /^https?:\/\//i.test(item.url) ? item.url : null;
+  const hideLiveFrame = Boolean(capture) || overlay;
 
   async function snap() {
     try {
-      const shot = await grabTab(frame.current);
-      setCapture(key, shot);
+      const snapped = await grabTab(frame.current);
+      setCapture(key, snapped);
       setTool("rect");
       toast("已抓拍当前试玩画面并切换至框选标注模式");
     } catch (error) {
@@ -134,9 +147,12 @@ export function LinkStudio({ project, cp, item, anns }: StudioProps) {
       {entry?.kind === "command" && (
         <button type="button" className="btn btn-soft btn-sm" title={`运行命令：${entry.command}`} onClick={() => void trigger(project, entry)}>
           <Play className="lu lu-sm" />
-          <span>{running[entryKey(project.manifest.project_id, entry.id)] ? "停止入口" : "启动入口"}</span>
+          <span>{entryRunning ? "停止入口" : "启动入口"}</span>
         </button>
       )}
+      <button type="button" className="btn btn-soft btn-sm" disabled={!safeUrl} title="重新加载内嵌预览" onClick={() => setFrameRev((r) => r + 1)}>
+        <RotateCw className="lu lu-sm" />
+      </button>
       <button type="button" className="btn btn-soft btn-sm" disabled={!safeUrl} onClick={() => safeUrl && window.open(safeUrl, "_blank", "noopener")}>
         <ExternalLink className="lu lu-sm" />
         <span>新窗口打开</span>
@@ -151,33 +167,51 @@ export function LinkStudio({ project, cp, item, anns }: StudioProps) {
   return (
     <>
       <StudioHeader cp={cp} item={item} tools={tools} />
-      {capture ? (
-        <Stage2D
-          natural={{ w: capture.width, h: capture.height }}
-          anns={own}
-          media={<img ref={shot} className="stage-media" src={capture.url} alt="试玩实时抓拍" draggable={false} />}
-          source={() => (shot.current ? { image: shot.current, width: capture.width, height: capture.height } : null)}
-          hud={<StageHud>试玩实时抓拍 · 选择工具在画面上标注</StageHud>}
-          onCommit={(shape) =>
-            addDraft({
-              projectId: project.manifest.project_id,
-              cpId: cp.id,
-              itemId: item.id,
-              anchor: { kind: "spatial2d", shape },
-              capture: true,
-            })
-          }
-        />
-      ) : (
-        <div className="studio-stage">
-          {safeUrl ? (
-            !overlay && <iframe ref={frame} className="stage-iframe" src={safeUrl} title={item.title} />
-          ) : (
-            <div className="stage-empty">该入口地址不是 http(s) 链接，无法内嵌预览</div>
-          )}
-          <StageHud>内嵌交互预览 ({item.url}) · 发现问题可随时点右上「截屏并标注」</StageHud>
-        </div>
-      )}
+      <div style={{ position: "relative" }}>
+        {safeUrl && (
+          <div
+            style={
+              hideLiveFrame
+                ? {
+                    position: "fixed",
+                    left: -10000,
+                    top: -10000,
+                    width: 1,
+                    height: 1,
+                    opacity: 0,
+                    pointerEvents: "none",
+                    overflow: "hidden",
+                  }
+                : { position: "absolute", inset: 0, zIndex: 1 }
+            }
+          >
+            <iframe key={frameRev} ref={frame} className="stage-iframe" src={safeUrl} title={item.title} />
+          </div>
+        )}
+        {capture ? (
+          <Stage2D
+            natural={{ w: capture.width, h: capture.height }}
+            anns={own}
+            media={<img ref={shot} className="stage-media" src={capture.url} alt="试玩实时抓拍" draggable={false} />}
+            source={() => (shot.current ? { image: shot.current, width: capture.width, height: capture.height } : null)}
+            hud={<StageHud>试玩实时抓拍 · 选择工具在画面上标注</StageHud>}
+            onCommit={(shape) =>
+              addDraft({
+                projectId: project.manifest.project_id,
+                cpId: cp.id,
+                itemId: item.id,
+                anchor: { kind: "spatial2d", shape },
+                captureBlob: capture.blob,
+              })
+            }
+          />
+        ) : (
+          <div className="studio-stage">
+            {!safeUrl && <div className="stage-empty">该入口地址不是 http(s) 链接，无法内嵌预览</div>}
+            <StageHud>内嵌交互预览 ({item.url}) · 发现问题可随时点右上「截屏并标注」</StageHud>
+          </div>
+        )}
+      </div>
       <ComposeBar project={project} cp={cp} item={item} anns={anns} />
     </>
   );

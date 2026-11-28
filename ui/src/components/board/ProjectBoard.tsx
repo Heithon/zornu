@@ -1,16 +1,16 @@
 import { LayoutGrid, Plus, Send, Star, X } from "lucide-react";
 import { lazy, Suspense, useEffect, useRef } from "react";
 import { api, projectFileUrl } from "../../api/client";
-import { useLibrary, useRefreshProject } from "../../api/queries";
+import { useManifest, useRefreshProject } from "../../api/queries";
 import { drawLinkTile } from "../../lib/draw";
 import { anchorLabel, cpCode, errorText, itemLocation, itemSpec, relTime } from "../../lib/format";
-import { ITEM_KIND_META, shapeOf, uidOf } from "../../lib/meta";
+import { ITEM_KIND_META, shapeOf } from "../../lib/meta";
 import { useStore } from "../../store";
-import type { Checkpoint, DeliverableItem, ProjectSnapshot } from "../../types/generated";
+import type { Checkpoint, DeliverableItem, ProjectAsset, ProjectCopyStatus, ProjectSnapshot } from "../../types/generated";
 import { LinkStudio, MeshStudio } from "../annotator/MediaStudios";
 import { ImageStudio, VideoStudio } from "../annotator/Stage2D";
 import { Mascot } from "../brand";
-import { PreviewCanvas, Seg, copyText } from "../common";
+import { AssetThumb, PreviewCanvas, Seg, copyText } from "../common";
 import { useBoard, type AnnView } from "../board";
 
 const AudioStudio = lazy(() => import("../annotator/AudioStudio"));
@@ -143,13 +143,112 @@ function counts(cp: Checkpoint) {
     .join(" · ");
 }
 
+function MountedAssetRow({
+  project,
+  record,
+  status,
+  onUnstage,
+}: {
+  project: ProjectSnapshot;
+  record: ProjectAsset;
+  status: ProjectCopyStatus | undefined;
+  onUnstage: (uid: string, name: string) => void;
+}) {
+  const manifest = useManifest(record.uid).data;
+  const { pickAsset, openAssets } = useStore.getState();
+  const name = manifest?.name ?? record.uid;
+  const version = record.uid.slice(record.uid.lastIndexOf("@") + 1);
+  const pill =
+    record.state === "pending" ? (
+      <span className="pill info">待复制</span>
+    ) : status?.drift_status === "modified" ? (
+      <span className="pill warn">项目内已修改</span>
+    ) : status?.drift_status === "missing" ? (
+      <span className="pill warn">副本缺失</span>
+    ) : (
+      <span className="pill ok">未修改</span>
+    );
+  const jump = () => {
+    pickAsset(record.uid);
+    openAssets();
+  };
+  return (
+    <div
+      className="mounted-row"
+      style={{ flexDirection: "column", alignItems: "stretch", gap: 6, padding: "9px 10px" }}
+    >
+      <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
+        <div className="mini-sw" onClick={jump} style={{ cursor: "pointer" }}>
+          <AssetThumb uid={record.uid} shape={manifest ? shapeOf(manifest) : "grid"} p={0.4} />
+        </div>
+        <div style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={jump}>
+          <div style={{ fontWeight: 580, fontSize: 12, color: "var(--ink)" }}>
+            {name}{" "}
+            <span className="mono" style={{ color: "var(--ink-3)", fontWeight: 400, fontSize: 10.5 }}>
+              v{version}
+            </span>
+          </div>
+          <div className="mono" style={{ fontSize: 10.5, color: "var(--ink-3)" }}>
+            {record.state === "pending" ? "zornu.json · 等待 Agent 确认目录后复制" : record.copied_to}
+          </div>
+        </div>
+        {pill}
+      </div>
+      <div style={{ fontSize: 11, color: "var(--ink-2)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+        <span>{record.note ?? ""}</span>
+        {record.state === "pending" ? (
+          <span style={{ display: "inline-flex", gap: 4, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="btn btn-soft btn-sm"
+              style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
+              title="复制提示词让 Agent 确认目录后调用 zornu_asset_checkout"
+              onClick={() =>
+                void copyText(
+                  `请与我确认放置目录后，调用 zornu_asset_checkout 将 ${record.uid}（${name}）物理复制到项目 ${project.workspace_dir} 的合适子目录。`,
+                  "已复制检出说明，可粘贴给 Agent 执行",
+                )
+              }
+            >
+              <span>复制检出说明</span>
+            </button>
+            <button
+              type="button"
+              className="icon-btn"
+              style={{ width: 22, height: 22 }}
+              title="移出待复制清单"
+              onClick={() => onUnstage(record.uid, name)}
+            >
+              <X className="lu lu-sm" />
+            </button>
+          </span>
+        ) : status?.drift_status === "modified" ? (
+          <button
+            type="button"
+            className="btn btn-soft btn-sm"
+            style={{ height: 22, padding: "0 7px", fontSize: 10.5, flexShrink: 0 }}
+            title="复制提示词让 Agent 将此修改版打包入库"
+            onClick={() =>
+              void copyText(
+                `请按 zornu-onboarder 流程，将项目 ${project.workspace_dir}/${record.copied_to} 中修改成熟的「${name}」（源 ${record.uid}）整理打包为新版本资产并调用 zornu_asset_register 入库。`,
+                "已复制打包入库说明，可粘贴给 Agent 执行",
+              )
+            }
+          >
+            <span>复制入库说明</span>
+          </button>
+        ) : null}
+      </div>
+    </div>
+  );
+}
+
 export function ProjectRightRail() {
   const board = useBoard();
   const tab = useStore((s) => s.rightTab);
   const selected = useStore((s) => s.selected);
-  const { setRightTab, selectCheckpoint, select, selectItem, requestSeek, removeDraft, clearDrafts, openModal, openAssets, pickAsset, toast } =
+  const { setRightTab, selectCheckpoint, select, selectItem, requestSeek, removeDraft, clearDrafts, openModal, openAssets, toast } =
     useStore.getState();
-  const library = useLibrary().data ?? [];
   const refresh = useRefreshProject();
   if (!board) return <div className="insp-scroll" />;
   const { project, cps, cp, anns, notes } = board;
@@ -337,96 +436,18 @@ export function ProjectRightRail() {
         ) : (
           <div className="mounted-stack">
             {assets.map((record) => {
-              const summary = library.find((a) => uidOf(a) === record.uid);
               const status =
                 record.state === "copied"
                   ? project.asset_statuses.find((s) => s.uid === record.uid && s.copied_to === record.copied_to)
                   : undefined;
-              const name = summary?.name ?? record.uid;
-              const version = record.uid.slice(record.uid.lastIndexOf("@") + 1);
-              const pill =
-                record.state === "pending" ? (
-                  <span className="pill info">待复制</span>
-                ) : status?.drift_status === "modified" ? (
-                  <span className="pill warn">项目内已修改</span>
-                ) : status?.drift_status === "missing" ? (
-                  <span className="pill warn">副本缺失</span>
-                ) : (
-                  <span className="pill ok">未修改</span>
-                );
-              const jump = () => {
-                pickAsset(record.uid);
-                openAssets();
-              };
               return (
-                <div
+                <MountedAssetRow
                   key={`${record.uid}/${record.state === "copied" ? record.copied_to : ""}`}
-                  className="mounted-row"
-                  style={{ flexDirection: "column", alignItems: "stretch", gap: 6, padding: "9px 10px" }}
-                >
-                  <div style={{ display: "flex", alignItems: "center", gap: 9 }}>
-                    <div className="mini-sw" onClick={jump} style={{ cursor: "pointer" }}>
-                      <PreviewCanvas shape={summary ? shapeOf(summary) : "grid"} p={0.4} />
-                    </div>
-                    <div style={{ flex: 1, minWidth: 0, cursor: "pointer" }} onClick={jump}>
-                      <div style={{ fontWeight: 580, fontSize: 12, color: "var(--ink)" }}>
-                        {name}{" "}
-                        <span className="mono" style={{ color: "var(--ink-3)", fontWeight: 400, fontSize: 10.5 }}>
-                          v{version}
-                        </span>
-                      </div>
-                      <div className="mono" style={{ fontSize: 10.5, color: "var(--ink-3)" }}>
-                        {record.state === "pending" ? "zornu.json · 等待 Agent 确认目录后复制" : record.copied_to}
-                      </div>
-                    </div>
-                    {pill}
-                  </div>
-                  <div style={{ fontSize: 11, color: "var(--ink-2)", display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
-                    <span>{record.note ?? ""}</span>
-                    {record.state === "pending" ? (
-                      <span style={{ display: "inline-flex", gap: 4, flexShrink: 0 }}>
-                        <button
-                          type="button"
-                          className="btn btn-soft btn-sm"
-                          style={{ height: 22, padding: "0 7px", fontSize: 10.5 }}
-                          title="复制提示词让 Agent 确认目录后调用 zornu_asset_checkout"
-                          onClick={() =>
-                            void copyText(
-                              `请与我确认放置目录后，调用 zornu_asset_checkout 将 ${record.uid}（${name}）物理复制到项目 ${project.workspace_dir} 的合适子目录。`,
-                              "已复制检出说明，可粘贴给 Agent 执行",
-                            )
-                          }
-                        >
-                          <span>复制检出说明</span>
-                        </button>
-                        <button
-                          type="button"
-                          className="icon-btn"
-                          style={{ width: 22, height: 22 }}
-                          title="移出待复制清单"
-                          onClick={() => void unstage(record.uid, name)}
-                        >
-                          <X className="lu lu-sm" />
-                        </button>
-                      </span>
-                    ) : status?.drift_status === "modified" ? (
-                      <button
-                        type="button"
-                        className="btn btn-soft btn-sm"
-                        style={{ height: 22, padding: "0 7px", fontSize: 10.5, flexShrink: 0 }}
-                        title="复制提示词让 Agent 将此修改版打包入库"
-                        onClick={() =>
-                          void copyText(
-                            `请按 zornu-onboarder 流程，将项目 ${project.workspace_dir}/${record.copied_to} 中修改成熟的「${name}」（源 ${record.uid}）整理打包为新版本资产并调用 zornu_asset_register 入库。`,
-                            "已复制打包入库说明，可粘贴给 Agent 执行",
-                          )
-                        }
-                      >
-                        <span>复制入库说明</span>
-                      </button>
-                    ) : null}
-                  </div>
-                </div>
+                  project={project}
+                  record={record}
+                  status={status}
+                  onUnstage={(uid, name) => void unstage(uid, name)}
+                />
               );
             })}
             {!assets.length && (

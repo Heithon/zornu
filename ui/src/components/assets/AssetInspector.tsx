@@ -1,54 +1,20 @@
 import { Archive, Check, Copy, KeyRound, Plus, Search } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { api, archiveUrl, assetFileUrl } from "../../api/client";
-import {
-  useGuide,
-  useLibrary,
-  useManifest,
-  useProjects,
-  useProviders,
-  useRefreshProject,
-} from "../../api/queries";
+import { api, archiveUrl, assetFileUrl, assetPreviewUrl } from "../../api/client";
+import { useGuide, useManifest, useProjects, useProviders, useRefreshProject } from "../../api/queries";
 import { errorText } from "../../lib/format";
-import { FORM_META, MOD_META, ROLE_META, modelFile, projectUses, shapeOf, tagLabel, uidOf } from "../../lib/meta";
+import { FORM_META, MOD_META, ROLE_META, modelFile, projectUses, shapeOf, tagLabel } from "../../lib/meta";
 import { useStore, type VpMode } from "../../store";
-import type { AssetManifest, AssetSummary } from "../../types/generated";
+import type { AssetManifest } from "../../types/generated";
 import { ModelView } from "../annotator/LazyModelView";
 import { PreviewCanvas, Seg, copyText } from "../common";
 
-const PREVIEW_CANDIDATES = [
-  "previews/axis_sheet.png",
-  "previews/preview.png",
-  "previews/waveform.png",
-  "previews/thumbnail.png",
-  "previews/cover.png",
-  "previews/cover.jpg",
-];
-
 const STATUS_TEXT = { unconfigured: "未配置", invalid: "验证失败", configured: "已配置", verified: "已验证" } as const;
-
-/** 依次尝试资产包 previews/ 中的约定预览图，全部缺失时回退为程序化线框。 */
-function usePreviewImage(uid: string | null) {
-  const [index, setIndex] = useState(0);
-  const [loaded, setLoaded] = useState<string | null>(null);
-  useEffect(() => {
-    setIndex(0);
-    setLoaded(null);
-  }, [uid]);
-  const candidate = uid && index < PREVIEW_CANDIDATES.length ? assetFileUrl(uid, PREVIEW_CANDIDATES[index] ?? "") : null;
-  return {
-    candidate,
-    loaded,
-    onLoad: () => setLoaded(candidate),
-    onError: () => setIndex((i) => i + 1),
-  };
-}
 
 export function AssetInspector() {
   const selectedUid = useStore((s) => s.selectedUid);
-  const library = useLibrary().data ?? [];
-  const summary = library.find((a) => uidOf(a) === selectedUid);
-  if (!summary || !selectedUid) {
+  const manifest = useManifest(selectedUid);
+  if (!selectedUid) {
     return (
       <>
         <div className="insp-top" />
@@ -61,32 +27,64 @@ export function AssetInspector() {
       </>
     );
   }
-  return <Inspector key={selectedUid} uid={selectedUid} summary={summary} />;
+  if (manifest.isPending) {
+    return (
+      <>
+        <div className="insp-top">
+          <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
+            {selectedUid}
+          </span>
+        </div>
+        <div className="insp-scroll">
+          <div style={{ padding: "11px 12px", borderRadius: 8, background: "var(--well)", fontSize: 11.5, color: "var(--ink-3)" }}>
+            正在读取资产清单…
+          </div>
+        </div>
+        <div className="insp-foot" />
+      </>
+    );
+  }
+  if (!manifest.data) {
+    return (
+      <>
+        <div className="insp-top" />
+        <div className="insp-scroll">
+          <div style={{ padding: "11px 12px", borderRadius: 8, background: "var(--well)", fontSize: 11.5, color: "var(--danger)" }}>
+            读取资产失败：{manifest.error.message}
+          </div>
+        </div>
+        <div className="insp-foot" />
+      </>
+    );
+  }
+  return <Inspector key={selectedUid} uid={selectedUid} manifest={manifest.data} />;
 }
 
-function Inspector({ uid, summary }: { uid: string; summary: AssetSummary }) {
+function Inspector({ uid, manifest }: { uid: string; manifest: AssetManifest }) {
   const tab = useStore((s) => s.inspTab);
   const vpMode = useStore((s) => s.vpMode);
   const { setInspTab, setVpMode, openProject, setPicker, openModal, toast } = useStore.getState();
-  const manifest = useManifest(uid).data;
   const guide = useGuide(uid, tab === "guide");
   const projects = useProjects().data ?? [];
   const providers = useProviders().data ?? [];
-  const preview = usePreviewImage(uid);
+  const [hasPreview, setHasPreview] = useState(false);
+  const [previewFailed, setPreviewFailed] = useState(false);
   const footBtn = useRef<HTMLButtonElement>(null);
-  const fm = FORM_META[summary.form];
-  const rm = ROLE_META[summary.role];
-  const shape = shapeOf(summary);
+
+  const fm = FORM_META[manifest.form];
+  const rm = ROLE_META[manifest.role];
+  const shape = shapeOf(manifest);
   const uses = projectUses(projects, uid);
-  const glb = manifest ? modelFile(manifest.files.map((f) => f.path)) : undefined;
-  const provider = manifest?.auth ? providers.find(([d]) => d.provider === manifest.auth?.provider) : undefined;
+  const glb = modelFile(manifest.files.map((f) => f.path));
+  const provider = manifest.auth ? providers.find(([d]) => d.provider === manifest.auth?.provider) : undefined;
   const providerStatus = provider?.[1];
-  const keyMissing = manifest?.auth != null && (providerStatus === undefined || providerStatus === "unconfigured" || providerStatus === "invalid");
+  const keyMissing = manifest.auth != null && (providerStatus === undefined || providerStatus === "unconfigured" || providerStatus === "invalid");
   const wire3d = ["car", "robot", "city", "blocks"].includes(shape);
+  const previewSrc = assetPreviewUrl(uid);
 
   const modes: Array<[VpMode, string]> = [
     ...(glb ? ([["model", "3D 模型"]] as Array<[VpMode, string]>) : []),
-    ...(preview.loaded ? ([["image", "预览图"]] as Array<[VpMode, string]>) : []),
+    ...(hasPreview ? ([["image", "预览图"]] as Array<[VpMode, string]>) : []),
     ...(wire3d
       ? ([
           ["axis", "轴向"],
@@ -97,10 +95,10 @@ function Inspector({ uid, summary }: { uid: string; summary: AssetSummary }) {
       : []),
   ];
   const mode: VpMode =
-    vpMode && modes.some(([m]) => m === vpMode) ? vpMode : glb ? "model" : preview.loaded ? "image" : "axis";
+    vpMode && modes.some(([m]) => m === vpMode) ? vpMode : glb ? "model" : hasPreview ? "image" : "axis";
 
   async function promptKey() {
-    if (!manifest?.auth) return;
+    if (!manifest.auth) return;
     try {
       const event = await api.promptCredential(manifest.auth.provider);
       useStore.getState().setCredentialUrl(event.url);
@@ -123,23 +121,29 @@ function Inspector({ uid, summary }: { uid: string; summary: AssetSummary }) {
             <rm.icon className="lu lu-sm" />
             <span>{rm.label}</span>
           </span>
-          <span className="pill neutral">{MOD_META[summary.modality]}</span>
+          <span className="pill neutral">{MOD_META[manifest.modality]}</span>
         </div>
         <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
           <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-            {summary.id}
+            {manifest.id}
           </span>
         </div>
       </div>
       <div className="insp-scroll insp-anim">
         <div className="insp-viewport">
-          {preview.candidate && !preview.loaded && (
-            <img src={preview.candidate} alt="" hidden onLoad={preview.onLoad} onError={preview.onError} />
+          {!hasPreview && !previewFailed && (
+            <img
+              src={previewSrc}
+              alt=""
+              hidden
+              onLoad={() => setHasPreview(true)}
+              onError={() => setPreviewFailed(true)}
+            />
           )}
           {mode === "model" && glb ? (
             <ModelView url={assetFileUrl(uid, glb)} fallback={<PreviewCanvas shape={shape} options={{ mode: "axis" }} />} />
-          ) : mode === "image" && preview.loaded ? (
-            <img className="vp-image" src={preview.loaded} alt={`${summary.name} 预览`} />
+          ) : mode === "image" && hasPreview ? (
+            <img className="vp-image" src={previewSrc} alt={`${manifest.name} 预览`} />
           ) : (
             <OrbitPreview shape={shape} mode={mode === "model" || mode === "image" ? "axis" : mode} />
           )}
@@ -156,32 +160,32 @@ function Inspector({ uid, summary }: { uid: string; summary: AssetSummary }) {
 
         <div className="insp-identity">
           <div style={{ display: "flex", alignItems: "baseline", justifyContent: "space-between", gap: 8 }}>
-            <h2 className="insp-name">{summary.name}</h2>
+            <h2 className="insp-name">{manifest.name}</h2>
             <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-              v{summary.version}
+              v{manifest.version}
             </span>
           </div>
-          <p className="insp-summary">{summary.summary}</p>
+          <p className="insp-summary">{manifest.summary}</p>
         </div>
 
         <Seg
           value={tab}
           options={[
             ["spec", "规格信息"],
-            ["guide", summary.role === "skill" ? "技能内容" : "使用说明"],
+            ["guide", manifest.role === "skill" ? "技能内容" : "使用说明"],
           ]}
           onChange={setInspTab}
         />
 
         {tab === "spec" ? (
           <dl className="spec-grid">
-            {manifest && specRows(manifest).map(([k, v]) => (
+            {specRows(manifest).map(([k, v]) => (
               <div key={k} className="spec-row">
                 <dt>{k}</dt>
                 <dd className="mono">{v}</dd>
               </div>
             ))}
-            {manifest?.auth && (
+            {manifest.auth && (
               <div className="spec-row">
                 <dt>密钥状态</dt>
                 <dd>
@@ -248,7 +252,7 @@ function Inspector({ uid, summary }: { uid: string; summary: AssetSummary }) {
           type="button"
           className="btn btn-soft"
           title="复制 @id@version 引用文本"
-          onClick={() => void copyText(`@${uid}（${summary.name}）`, `已复制「@${uid}」，可粘贴给 Agent 使用`)}
+          onClick={() => void copyText(`@${uid}（${manifest.name}）`, `已复制「@${uid}」，可粘贴给 Agent 使用`)}
         >
           <Copy className="lu lu-sm" />
           <span>复制引用</span>
@@ -332,13 +336,12 @@ export function ProjectPickerPopover() {
   const uid = useStore((s) => s.selectedUid);
   const { setPicker, openProject, openModal, toast } = useStore.getState();
   const projects = useProjects().data ?? [];
-  const library = useLibrary().data ?? [];
+  const manifest = useManifest(uid).data;
   const refresh = useRefreshProject();
   const [q, setQ] = useState("");
   const pop = useRef<HTMLDivElement>(null);
   const [pos, setPos] = useState({ right: 12, top: 12 });
   const input = useRef<HTMLInputElement>(null);
-  const asset = library.find((a) => uidOf(a) === uid);
 
   useEffect(() => {
     if (!anchor) return;
@@ -364,7 +367,7 @@ export function ProjectPickerPopover() {
         });
       } else if (record.state === "pending") {
         await api.unstage(projectId, uid);
-        toast(`已从《${name}》移出「${asset?.name ?? uid}」`);
+        toast(`已从《${name}》移出「${manifest?.name ?? uid}」`);
       } else {
         setPicker(null);
         openProject(projectId, null, "assets");

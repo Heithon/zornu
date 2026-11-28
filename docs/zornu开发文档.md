@@ -591,10 +591,10 @@ Windows x64，系统 Build 26200，Rust 1.93.1，目标 `x86_64-pc-windows-gnu`�
 
 #### Phase 4 实施记录（2026-11-28）
 
-* **外壳与视觉**：`ui/src/styles/studio.css` 原样移植自交互原型，Tailwind v4 仅引入主题与工具类层而不叠加 preflight，三栏骨骼、绛红/纸石 Token、淡红底细红边选中态、切角字标与「恶魔海马」骨骼动效与原型逐像素对齐；图标统一改用 `lucide-react`。
-* **数据流**：React Query 管理全部服务端状态，`useEventBus` 以单一 `/api/events?client=workbench` 订阅按事件精确失效缓存；zustand 仅保存视图、筛选、批注草稿与抓拍等本地交互状态。资产筛选结果由 `POST /api/assets/search` 的 `filters` 与 `match_mode` 计算，浮层命中数按相同语义在本地 L0 摘要上统计。
-* **批注链路**：草稿在本地编辑，提交时 2D 锚点由 `OffscreenCanvas` 生成原帧与带 `#N` 标号的合成图（长边封顶 1920px）并以 multipart 上传；视频按 `requestVideoFrameCallback` 帧级步进与入出点区间，音频使用 `wavesurfer.js` Regions，3D 以 R3F + `three-mesh-bvh` 射线拾取 Mesh 名、局部/世界坐标、法线与相机轨道角，Web Demo 内嵌试玩并经 `getDisplayMedia` 抓拍裁剪后转入 2D 标注。Three.js 与波形模块按需分包加载。
-* **后端补充**：新增资产包只读文件路由与凭据服务列表、工作台主动录入两个端点（见 README），并补充目录软链越界拦截与回环录入表单回归单测。
+* **外壳与视觉**：`ui/src/styles/studio.css` 原样移植自交互原型，Tailwind v4 仅引入主题与工具类层而不叠加 preflight，三栏骨骼、绛红/纸石 Token、淡红底细红边选中态、切角字标与「恶魔海马」骨骼动效与原型逐像素对齐；图标统一改用 `lucide-react`，网格与列表缩略图优先加载资产包 `previews/` 主封面（`GET /api/assets/{uid}/preview`）。
+* **数据流**：React Query 管理全部服务端状态，`useEventBus` 以单一 `/api/events?client=workbench` 订阅按事件精确失效缓存，并在断线重连后自动重拉项目与批注快照；zustand 仅保存视图、筛选、批注草稿（含抓拍帧独立 `Blob`）等本地交互状态。资产列表采用 `useInfiniteQuery` 按页拉取 `POST /api/assets/search`，全库角色与 9 维分面计数由 `POST /api/assets/stats` 在 SQLite 索引层直接聚合，消除固定条数上限。
+* **批注与试玩链路**：提交 2D 锚点时先对齐服务端最新序号，由 `OffscreenCanvas` 生成原帧与带一致 `#N` 标号的合成图并以 `expected_seq` 上传（并发冲突返回 `409` 后自动重绘序号重试）；清单省略 `fps` 的视频通过 `GET /api/projects/{id}/media-probe/{*rel}`（原生 MP4 `mdhd/stts` 解析 + `ffprobe` 回退）探测真实帧率后再开放帧级步进与区间标记；音频使用 `wavesurfer.js` Regions；3D 以 R3F + `three-mesh-bvh` 射线拾取并通过 `Matrix3.getNormalMatrix` 还原非均匀缩放网格的真实世界法线；Web Demo `<iframe>` 在打开弹窗或抓拍标注期间常驻挂载不卸载以保留游戏状态；修改说明导出完整保留 `raw_snapshot_path`、`marked_snapshot_path` 与无损 `FeedbackAnchor` JSON。
+* **受控执行、单窗导入与更新开关**：`POST /api/projects/{id}/entries/{entry_id}/launch` 校验前端确认时的 `workspace_dir` 与 `entry` 快照（防确认后 `zornu.json` 被篡改，不一致返回 `409`）；新增 `POST /api/onboarding/probe`、`reorient`、`commit` 与 `POST /api/assets/import-upload` 支撑原始 `.glb` 四视图旋转确认、同义标签归并及脚本硬编码密钥剥离入库；`GET /api/update` 严格遵循 `check_updates = false`，手动检查独立走 `POST /api/update/check`。
 
 ---
 

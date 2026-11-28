@@ -78,11 +78,13 @@ function Model({
     e.stopPropagation();
     const orbit = controls.current;
     const deg = (rad: number) => Math.round(THREE.MathUtils.radToDeg(rad) * 100) / 100;
+    const normalMatrix = new THREE.Matrix3().getNormalMatrix(e.object.matrixWorld);
+    const worldNormal = e.face.normal.clone().applyMatrix3(normalMatrix).normalize();
     onPick({
       mesh: meshName(e.object),
       local: round(e.object.worldToLocal(e.point.clone())),
       world: round(e.point),
-      normal: round(e.face.normal.clone().transformDirection(e.object.matrixWorld)),
+      normal: round(worldNormal),
       orbit: orbit ? [deg(orbit.getAzimuthalAngle()), deg(orbit.getPolarAngle())] : [0, 0],
     });
   };
@@ -161,4 +163,3 @@ export function ModelView({
     </ViewerBoundary>
   );
 }
-

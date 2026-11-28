@@ -26,7 +26,7 @@ Vite 开发工作台默认运行在 `http://127.0.0.1:4261`。运行 `just serve
 
 `import_archive` 接受归档路径和宿主已探测的运行时版本表（如 `node → 22.0.0`）。返回值列出已导入的版本、缺少的资产、未满足的运行时要求及待配置的凭据服务名。归档处理中只读取配置状态。单份元数据上限为 16 MiB，归档上限为 100,000 个条目及 256 GiB 解压内容。[依赖锁 Schema](schemas/dependencies.schema.json) · [分享包 Schema](schemas/bundle.schema.json)
 
-本机工作台可通过 `GET /api/assets/{uid}/archive` 下载归档。向 `POST /api/assets/import` 提交 `{"archive_path":"本机已选归档路径"}`，服务会探测宿主运行时并返回导入报告。
+本机工作台可通过 `GET /api/assets/{uid}/archive` 下载归档。向 `POST /api/assets/import` 提交 `{"archive_path":"本机已选归档路径"}` 或通过携带 `X-Zornu-UI: 1` 的 `POST /api/assets/import-upload` 上传 `.zornu.zip`，服务会探测宿主运行时并返回导入报告。拖入原始 `.glb`、音视频或脚本文件时，工作台通过 `POST /api/onboarding/probe`、`POST /api/onboarding/{session}/reorient` 与 `POST /api/onboarding/{session}/commit` 执行无头四视图探测与旋转确认、同义标签归并、硬编码密钥剥离入库。
 
 ## 项目选片与复制
 
@@ -52,13 +52,13 @@ zornu feedback ./film
 
 ### 阶段成果、批注与执行
 
-- 订阅 `GET /api/events` 接收 `checkpoint_pushed`、`project_updated`、`feedback_changed` 和 `project_index_error`。每条项目事件均带 `type`。读取历史节点时，只有与当前未读 ID 匹配的确认操作才会清除未读标记。
-- `POST /api/projects/{id}/checkpoints/{cp}/feedback` 接收 multipart 字段 `item_id`、`anchor_json`、`note` 和成对可选的 `raw.png`、`marked.png`。返回的批注包含序号、锚点、项目相对路径及可供本机 Agent 打开的绝对路径。`mark_resolved` 作用于请求指定的项目及可选阶段。
-- `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range。项目清单的 `file` 入口可打开普通文档和素材。要运行程序或脚本，请声明 `command` 入口，由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1`。工作台在启动 `command` 前展示实际命令行、工作目录与预览地址并等待用户确认。
-- `GET /api/assets/{uid}/files/{*rel}` 以同一目录围栏与 Range 处理只读提供资产包内的预览图与 `.glb` 等载荷，供资产检视视口使用。
-- `GET /api/credentials/providers` 返回 `[CredentialDefinition, CredentialStatus]` 列表（不读取密钥库）；携带 `X-Zornu-UI: 1` 的 `POST /api/credentials/providers/{provider}/prompt` 由工作台用户主动发起本机录入，表单经 SSE `credential_prompt` 显示。
+- 订阅 `GET /api/events` 接收 `checkpoint_pushed`、`project_updated`、`feedback_changed` 和 `project_index_error`（断线重连后前端自动重拉项目与批注快照对齐最新节点）。每条项目事件均带 `type`。读取历史节点时，只有与当前未读 ID 匹配的确认操作才会清除未读标记。
+- `POST /api/projects/{id}/checkpoints/{cp}/feedback` 接收 multipart 字段 `item_id`、`anchor_json`、`note`、可选 `expected_seq`（序号并发冲突时返回 `409` 以保证 `marked.png` 角标与数据库序号一致）以及成对可选的 `raw.png`、`marked.png`。返回的批注包含序号、锚点、项目相对路径及可供本机 Agent 打开的绝对路径。`mark_resolved` 作用于请求指定的项目及可选阶段。
+- `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range；`GET /api/projects/{id}/media-probe/{*rel}` 在清单省略 `fps` 时按同一目录围栏探测真实容器帧率与时长。项目清单的 `file` 入口可打开普通文档和素材。要运行程序或脚本，请声明 `command` 入口，由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1` 与用户已确认的 `workspace_dir` / `entry` 快照（若期间 `zornu.json` 发生变更则返回 `409 Conflict` 拒绝执行）。
+- `GET /api/assets/{uid}/preview` 提供资产包 `previews/` 主封面缩略图，`GET /api/assets/{uid}/files/{*rel}` 以同一目录围栏与 Range 处理只读提供预览图与 `.glb` 等载荷，`POST /api/assets/stats` 直接由 SQLite 索引返回无上限角色与 9 维分面计数。
+- `GET /api/credentials/providers` 返回 `[CredentialDefinition, CredentialStatus]` 列表（不读取密钥库）；携带 `X-Zornu-UI: 1` 的 `POST /api/credentials/providers` 与 `POST /api/credentials/providers/{provider}/prompt` 供工作台登记服务并发起本机录入，表单经 SSE `credential_prompt` 显示。
 - 连接器从标准输入读取参数 JSON，通过 `auth.env_map` 指定的 `ZORNU_CRED_*` 变量使用密钥，将产物写入 `ZORNU_OUTPUT_PATH`。ZORNU 在项目目标目录中通过无覆盖重命名发布产物。项目根的 `.zornu`、`zornu.json` 及任意层级的 `.git` 均受保护。
-- `zornu update --check` 比较版本，`zornu update` 校验发布包的 SHA-256 后应用升级。在 `ZORNU_HOME/config.toml` 中设置 `check_updates = false` 可关闭启动时的后台检查。正常检查结果缓存 12 小时。通过工作台成功升级后，服务会持续报告「已更新待重启」，重启后显示实际运行的新版本。
+- `zornu update --check` 比较版本，`zornu update` 校验发布包的 SHA-256 后应用升级。在 `ZORNU_HOME/config.toml` 中设置 `check_updates = false` 可关闭启动与页面加载时的自动检查（`GET /api/update` 遵循该开关，仅携带 `X-Zornu-UI: 1` 的手动检查 `POST /api/update/check` 发起实时请求）。正常检查结果缓存 12 小时。通过工作台成功升级后，服务会持续报告「已更新待重启」，重启后显示实际运行的新版本。
 
 ## 契约与质量门禁
 

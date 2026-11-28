@@ -4,11 +4,17 @@ import { qk } from "./queries";
 import { useStore } from "../store";
 import type { CredentialPromptEvent, ProjectEvent } from "../types/generated";
 
-/** 单一 SSE 总线：按事件精确失效 React Query 缓存，并驱动主动推送提示与凭据录入窗口。 */
+/** 单一 SSE 总线：按事件精确失效 React Query 缓存，断线重连后全量重读，避免看板残留旧节点。 */
 export function useEventBus() {
   const client = useQueryClient();
   useEffect(() => {
     const events = new EventSource("/api/events?client=workbench");
+    let connectedOnce = false;
+    events.addEventListener("open", () => {
+      if (connectedOnce) void client.invalidateQueries();
+      connectedOnce = true;
+    });
+
     const project = (id: string) => {
       void client.invalidateQueries({ queryKey: qk.projects });
       void client.invalidateQueries({ queryKey: qk.project(id) });
@@ -18,7 +24,7 @@ export function useEventBus() {
 
     on<ProjectEvent & { type: "project_updated" }>("project_updated", (e) => {
       project(e.project_id);
-      void client.invalidateQueries({ queryKey: qk.library });
+      void client.invalidateQueries({ queryKey: ["stats"] });
       void client.invalidateQueries({ queryKey: ["search"] });
     });
     on<ProjectEvent & { type: "checkpoint_pushed" }>("checkpoint_pushed", (e) => {

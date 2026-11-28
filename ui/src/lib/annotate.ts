@@ -127,6 +127,7 @@ export interface FrameSource {
   image: CanvasImageSource;
   width: number;
   height: number;
+  close?: () => void;
 }
 
 export async function exportDualPng(source: FrameSource, shape: Shape2d, num: number) {

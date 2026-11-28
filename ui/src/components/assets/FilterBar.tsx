@@ -1,8 +1,9 @@
 import { Check, ChevronDown, LayoutGrid, ListFilter, Minus, Plus, Rows3, Search, Trash, X } from "lucide-react";
 import { useEffect, useRef, useState, type MouseEvent as ReactMouseEvent } from "react";
-import { useLibrary, useTags } from "../../api/queries";
-import { DIMS, dim, dimOptions, extract, filterLocal, formatOp, type DimKey } from "../../lib/meta";
+import { useStats, useTags } from "../../api/queries";
+import { DIMS, dim, dimOptions, facetStatKey, formatOp, type DimKey } from "../../lib/meta";
 import { useStore } from "../../store";
+import { searchBase } from "../shell/StageHeader";
 
 const QUICK: readonly DimKey[] = ["form", "mod", "cat", "style", "spec", "project"];
 
@@ -131,13 +132,13 @@ export function FilterBar() {
   );
 }
 
-/** 9 维级联筛选浮层：左栏维度、右栏取值与命中数；输入关键词时跨维度即时检索。 */
+/** 9 维级联筛选浮层：计数直接读取 SQLite 聚合结果，支持超大资产库精确筛选。 */
 export function FilterPopover() {
   const pop = useStore((s) => s.filterPop);
   const filters = useStore((s) => s.filters);
   const matchMode = useStore((s) => s.matchMode);
   const query = useStore((s) => s.query);
-  const library = useLibrary().data ?? [];
+  const stats = useStats(searchBase(query, filters, matchMode)).data;
   const tags = useTags().data ?? [];
   const { toggleValue, cycleOp, removeDim, setFilterPop } = useStore.getState();
   const [search, setSearch] = useState("");
@@ -161,7 +162,7 @@ export function FilterPopover() {
     const d = dim(key);
     const cond = filters.find((f) => f.dim === key);
     const checked = cond?.values.includes(value) ?? false;
-    const count = filterLocal(library, filters, matchMode, query, key).filter((a) => extract(a, key).includes(value)).length;
+    const count = stats?.facets[facetStatKey(key, value)] ?? 0;
     return (
       <button
         key={`${key}:${value}`}

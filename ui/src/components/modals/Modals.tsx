@@ -17,17 +17,17 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { api } from "../../api/client";
-import { qk, useLibrary, useProjects, useProviders, useRefreshProject } from "../../api/queries";
+import { ApiError, api } from "../../api/client";
+import { qk, useInfiniteSearch, useProjects, useProviders, useRefreshProject, useSearch } from "../../api/queries";
 import { anchorLabel, cpCode, errorText, itemLocation } from "../../lib/format";
-import { FORM_META, ROLE_META, ROLES, matchText, shapeOf, uidOf } from "../../lib/meta";
+import { FORM_META, ROLE_META, ROLES, shapeOf, uidOf } from "../../lib/meta";
 import { useStore } from "../../store";
 import type { AssetRole, ProjectType } from "../../types/generated";
-import { Mascot } from "../brand";
 import { useBoard } from "../board";
-import { Modal, PreviewCanvas, Seg, copyText } from "../common";
+import { AssetThumb, Modal, Seg, copyText } from "../common";
 import { entryKey } from "../shell/StageHeader";
 import { PROJECT_ICON } from "../shell/Sidebar";
+import { ImportWizard } from "./ImportWizard";
 
 function DialogTop({ icon: Icon, title, sub }: { icon: LucideIcon; title: string; sub?: string }) {
   const close = useStore((s) => s.closeModal);
@@ -52,125 +52,6 @@ function DialogTop({ icon: Icon, title, sub }: { icon: LucideIcon; title: string
 }
 
 const fieldLabel = { fontSize: 11, color: "var(--ink-3)", marginBottom: 5 } as const;
-
-/** 资产导入：登记本机资产目录，或导入 .zornu.zip 分享包并报告缺失依赖。 */
-function ImportBody() {
-  const { closeModal, pickAsset, openAssets, toast } = useStore.getState();
-  const client = useQueryClient();
-  const [folder, setFolder] = useState("");
-  const [archive, setArchive] = useState("");
-  const [busy, setBusy] = useState(false);
-  const [report, setReport] = useState<string[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = () => {
-    void client.invalidateQueries({ queryKey: qk.library });
-    void client.invalidateQueries({ queryKey: ["search"] });
-    void client.invalidateQueries({ queryKey: qk.tags });
-  };
-
-  async function register() {
-    setBusy(true);
-    setError(null);
-    try {
-      const receipt = await api.register(folder.trim());
-      refresh();
-      pickAsset(receipt.uid);
-      openAssets();
-      closeModal();
-      toast(`已入库「${receipt.uid}」`);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function importArchive() {
-    setBusy(true);
-    setError(null);
-    try {
-      const r = await api.importArchive(archive.trim());
-      refresh();
-      pickAsset(r.bundle.root);
-      setReport([
-        `已导入 ${r.bundle.packages.length} 个版本，主资产 ${r.bundle.root}`,
-        ...(r.missing_assets.length ? [`缺少依赖资产：${r.missing_assets.join("、")}`] : []),
-        ...(r.missing_runtimes.length ? [`未满足的运行时：${r.missing_runtimes.join("、")}`] : []),
-        ...(r.missing_providers.length ? [`待配置凭据服务：${r.missing_providers.join("、")}`] : []),
-      ]);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  return (
-    <>
-      <DialogTop icon={Upload} title="导入资产" />
-      <div
-        className="drop-area"
-        onDragOver={(e) => e.preventDefault()}
-        onDrop={(e) => {
-          e.preventDefault();
-          const name = e.dataTransfer.files[0]?.name;
-          if (name) setError(`浏览器无法读取「${name}」的本机路径，请粘贴其所在目录或分享包的绝对路径。`);
-        }}
-      >
-        <div style={{ display: "flex", justifyContent: "center", marginBottom: 8 }}>
-          <Mascot size={72} />
-        </div>
-        <div style={{ fontSize: 13, fontWeight: 580 }}>登记自包含资产目录或导入分享包</div>
-        <div className="mono" style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 3 }}>
-          asset.json · AGENT_GUIDE.md · previews/ · files/ · .zornu.zip
-        </div>
-      </div>
-      <div style={{ display: "flex", flexDirection: "column", gap: 12, margin: "14px 0 6px" }}>
-        <div>
-          <div style={fieldLabel}>资产目录（本机绝对路径，校验结构、BLAKE3 与密钥后入库）</div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <input
-              className="text-field mono"
-              placeholder="D:/staging/biped-courier-rig"
-              value={folder}
-              onChange={(e) => setFolder(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && folder.trim() && void register()}
-            />
-            <button type="button" className="btn btn-primary btn-sm" style={{ height: 34 }} disabled={busy || !folder.trim()} onClick={() => void register()}>
-              登记入库
-            </button>
-          </div>
-        </div>
-        <div>
-          <div style={fieldLabel}>分享包（.zornu.zip，含传递依赖）</div>
-          <div style={{ display: "flex", gap: 6 }}>
-            <input
-              className="text-field mono"
-              placeholder="D:/Downloads/rain-chase-workflow@1.0.0.zornu.zip"
-              value={archive}
-              onChange={(e) => setArchive(e.target.value)}
-              onKeyDown={(e) => e.key === "Enter" && archive.trim() && void importArchive()}
-            />
-            <button type="button" className="btn btn-soft btn-sm" style={{ height: 34 }} disabled={busy || !archive.trim()} onClick={() => void importArchive()}>
-              导入
-            </button>
-          </div>
-        </div>
-      </div>
-      {error && (
-        <div className="code-block mono" style={{ color: "var(--danger)", marginTop: 8 }}>
-          {error}
-        </div>
-      )}
-      {report && (
-        <div className="code-block mono" style={{ marginTop: 8 }}>
-          {report.join("\n")}
-        </div>
-      )}
-    </>
-  );
-}
 
 const STATUS = {
   unconfigured: ["warn", "未配置"],
@@ -233,7 +114,7 @@ function KeysBody() {
         })}
         {providers.isSuccess && !list.length && (
           <div style={{ padding: "11px 12px", borderRadius: 8, background: "var(--well)", fontSize: 11.5, color: "var(--ink-3)" }}>
-            尚未登记凭据服务。Agent 通过 zornu_connector_call（cred_define）登记后会显示在此处。
+            尚未登记凭据服务。Agent 通过 zornu_connector_call（cred_define）或导入含密钥脚本时会自动登记。
           </div>
         )}
         {providers.isError && <div className="code-block mono">读取失败：{providers.error.message}</div>}
@@ -242,7 +123,7 @@ function KeysBody() {
   );
 }
 
-/** 生成发给 Agent 的结构化修改说明（含合成标注图本地路径、帧号、坐标与 Mesh 名）。 */
+/** 生成发给 Agent 的无损结构化修改说明：完整保留原帧/标注双图绝对路径与精确 FeedbackAnchor JSON。 */
 function FeedbackBody() {
   const board = useBoard();
   const { closeModal, toast } = useStore.getState();
@@ -260,20 +141,28 @@ function FeedbackBody() {
         "",
         ...open.flatMap((a) => {
           const item = cp.items.find((i) => i.id === a.itemId);
+          const raw = a.record?.raw_snapshot_path;
           const marked = a.record?.marked_snapshot_path;
+          const shots = [
+            ...(raw ? [`原帧截图: ${raw}`] : []),
+            ...(marked ? [`标注截图: ${marked}`] : []),
+          ].join(" | ");
           return [
             `[#${a.seq}] 文件: ${item ? itemLocation(item) : a.itemId} (${item?.title ?? ""})`,
-            `    位置: ${anchorLabel(a.anchor)}${marked ? ` | 标注截图: ${marked}` : ""}`,
-            `    修改: ${a.note || "请按标记位置检查调整"}`,
+            `    位置摘要: ${anchorLabel(a.anchor)}`,
+            `    精确锚点: ${JSON.stringify(a.anchor)}`,
+            ...(shots ? [`    对比双图: ${shots}`] : []),
+            `    修改要求: ${a.note || "请按标记位置检查调整"}`,
           ];
         }),
       ]
     : [`# 项目：${project.manifest.name} (${project.workspace_dir})`, `# 阶段：${code} ${cp.title}`, "当前暂无待处理批注。"];
   const text = lines.join("\n");
 
+  const activeCp = cp;
   async function resolve() {
     try {
-      await api.resolve(project.manifest.project_id, cp.id);
+      await api.resolve(project.manifest.project_id, activeCp.id);
       refresh(project.manifest.project_id);
       closeModal();
       toast(`已将 ${code} 的批注标记为已解决`);
@@ -286,7 +175,7 @@ function FeedbackBody() {
     <>
       <DialogTop icon={Send} title={`${code} 阶段修改说明`} />
       <div style={{ fontSize: 11.5, color: "var(--ink-2)", marginBottom: 10, lineHeight: 1.5 }}>
-        标注截图已保存至项目 <span className="mono">.zornu/feedback/</span> 目录，Agent 也可直接调用 zornu_project_pull_feedback 拉取。
+        原帧与标注合成双图已保存至项目 <span className="mono">.zornu/feedback/</span> 目录，导出文本完整保留四位小数坐标、画笔轨迹与三维法线锚点。
         {drafts.length > 0 && <span style={{ color: "var(--warn)" }}> 另有 {drafts.length} 条草稿尚未提交，不包含在内。</span>}
       </div>
       <div className="code-block mono" style={{ maxHeight: 240, overflowY: "auto", marginBottom: 14 }}>
@@ -313,19 +202,27 @@ function FeedbackBody() {
   );
 }
 
-/** 项目内搜索添加资产面板：以当前项目为唯一目标写入待复制清单。 */
+/** 项目内搜索添加资产面板：走后端 FTS5 与无限分页，不受固定条数上限截断。 */
 function PickerBody() {
   const projectId = useStore((s) => s.projectId);
   const { closeModal, toast } = useStore.getState();
   const projects = useProjects().data ?? [];
-  const library = useLibrary().data ?? [];
   const refresh = useRefreshProject();
   const [q, setQ] = useState("");
   const [role, setRole] = useState<AssetRole | "all">("all");
+  const base = useMemo(
+    () => ({
+      ...(q.trim() ? { query: q.trim() } : {}),
+      ...(role === "all" ? {} : { role }),
+    }),
+    [q, role],
+  );
+  const search = useInfiniteSearch(base, 80);
+  const matched = useMemo(() => search.data?.pages.flat() ?? [], [search.data]);
+
   const project = projects.find((p) => p.manifest.project_id === projectId);
   if (!project) return <DialogTop icon={Plus} title="添加资产" />;
   const id = project.manifest.project_id;
-  const matched = library.filter((a) => (role === "all" || a.role === role) && matchText(a, q.trim()));
   const pending = project.manifest.assets.filter((a) => a.state === "pending").length;
 
   async function toggle(uid: string, name: string, state: "pending" | "copied" | undefined) {
@@ -366,7 +263,7 @@ function PickerBody() {
           return (
             <div key={uid} className={`pap-row ${state === "pending" ? "staged" : ""}`}>
               <div className="pap-thumb">
-                <PreviewCanvas shape={shapeOf(a)} p={0.4} />
+                <AssetThumb uid={uid} shape={shapeOf(a)} p={0.4} />
               </div>
               <div style={{ flex: 1, minWidth: 0 }}>
                 <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
@@ -406,7 +303,21 @@ function PickerBody() {
             </div>
           );
         })}
-        {!matched.length && <div style={{ padding: "28px 12px", textAlign: "center", color: "var(--ink-3)" }}>未找到匹配资产</div>}
+        {search.hasNextPage && (
+          <div style={{ display: "flex", justifyContent: "center", padding: "8px 0" }}>
+            <button
+              type="button"
+              className="btn btn-soft btn-sm mono"
+              disabled={search.isFetchingNextPage}
+              onClick={() => void search.fetchNextPage()}
+            >
+              {search.isFetchingNextPage ? "加载中…" : "加载更多"}
+            </button>
+          </div>
+        )}
+        {!matched.length && !search.isPending && (
+          <div style={{ padding: "28px 12px", textAlign: "center", color: "var(--ink-3)" }}>未找到匹配资产</div>
+        )}
       </div>
       <div
         style={{
@@ -505,18 +416,28 @@ function IndexBody() {
   );
 }
 
-/** command 入口启动前的明文确认：展示实际命令行、工作目录与预览地址。 */
+/** command 入口启动前的明文确认：发送确认时的完整入口快照，若期间 zornu.json 被修改则由服务端拒绝执行。 */
 export function CommandConfirm() {
   const confirm = useStore((s) => s.confirm);
   const { setConfirm, setRunning, toast } = useStore.getState();
+  const refresh = useRefreshProject();
   async function run() {
     if (!confirm) return;
     try {
-      const receipt = await api.launch(confirm.projectId, confirm.entryId);
-      setRunning(entryKey(confirm.projectId, confirm.entryId), receipt.state === "running");
-      toast(`已启动「${confirm.label}」${confirm.url ? ` · ${confirm.url}` : ""}`);
+      const receipt = await api.launch(confirm.projectId, confirm.entry.id, {
+        workspace_dir: confirm.workspaceDir,
+        entry: confirm.entry,
+      });
+      setRunning(entryKey(confirm.projectId, confirm.entry.id), receipt.state === "running");
+      toast(`已启动「${confirm.entry.label}」${confirm.entry.url ? ` · ${confirm.entry.url}` : ""}`);
       setConfirm(null);
     } catch (error) {
+      if (error instanceof ApiError && error.status === 409) {
+        refresh(confirm.projectId);
+        setConfirm(null);
+        toast("项目入口命令在确认期间已变更，已刷新配置，请重新核对后再运行");
+        return;
+      }
       toast(`启动失败：${errorText(error)}`);
     }
   }
@@ -536,10 +457,10 @@ export function CommandConfirm() {
               </button>
             </div>
             <div style={{ fontSize: 11.5, color: "var(--ink-2)", marginBottom: 10, lineHeight: 1.5 }}>
-              「{confirm.label}」来自项目的 zornu.json。ZORNU 不会自动执行外部命令，请核对以下内容后再运行：
+              「{confirm.entry.label}」来自项目的 zornu.json。ZORNU 不会自动执行外部命令，请核对以下内容后再运行：
             </div>
             <div className="code-block mono" style={{ marginBottom: 14 }}>
-              {`$ ${confirm.command}\n# 工作目录: ${confirm.dir}${confirm.url ? `\n# 预览地址: ${confirm.url}` : ""}`}
+              {`$ ${confirm.entry.command}\n# 工作目录: ${confirm.workspaceDir}${confirm.entry.url ? `\n# 预览地址: ${confirm.entry.url}` : ""}`}
             </div>
             <div style={{ display: "flex", justifyContent: "flex-end", gap: 6 }}>
               <button type="button" className="btn btn-soft btn-sm" onClick={() => setConfirm(null)}>
@@ -570,25 +491,23 @@ function SpotlightBody() {
   const layout = useStore((s) => s.layout);
   const projectId = useStore((s) => s.projectId);
   const s = useStore.getState();
-  const library = useLibrary().data ?? [];
+  const client = useQueryClient();
+  const matchedAssets = useSearch({ ...(q.trim() ? { query: q.trim() } : {}), limit: 8 }).data ?? [];
   const projects = useProjects().data ?? [];
   const list = useRef<HTMLDivElement>(null);
   const current = projects.find((p) => p.manifest.project_id === projectId);
 
   const items = useMemo((): SpotItem[] => {
     const text = q.trim().toLowerCase();
-    const assets = library
-      .filter((a) => !text || `${a.name}${a.id}${FORM_META[a.form].label}`.toLowerCase().includes(text))
-      .slice(0, 6)
-      .map((a) => ({
-        label: a.name,
-        icon: ROLE_META[a.role].icon,
-        meta: `${FORM_META[a.form].label} · ${ROLE_META[a.role].label}`,
-        run: () => {
-          s.openAssets();
-          s.pickAsset(uidOf(a));
-        },
-      }));
+    const assets = matchedAssets.slice(0, 6).map((a) => ({
+      label: a.name,
+      icon: ROLE_META[a.role].icon,
+      meta: `${FORM_META[a.form].label} · ${ROLE_META[a.role].label}`,
+      run: () => {
+        s.openAssets();
+        s.pickAsset(uidOf(a));
+      },
+    }));
     const commands: SpotItem[] = [
       {
         label: "切换网格 / 列表视图",
@@ -616,15 +535,19 @@ function SpotlightBody() {
         icon: ArrowUpFromLine,
         meta: "系统",
         run: () => {
-          void api.update().then((u) =>
-            s.toast(u.state === "available" ? `发现新版本 v${u.latest ?? ""}，可在左下角一键更新` : `当前版本 v${u.current}`),
-          );
+          void api
+            .checkUpdate()
+            .then((u) => {
+              client.setQueryData(qk.update, u);
+              s.toast(u.state === "available" ? `发现新版本 v${u.latest ?? ""}，可在左下角一键更新` : `当前版本 v${u.current}`);
+            })
+            .catch((e) => s.toast(`检查更新失败：${errorText(e)}`));
         },
       },
       { label: "切换浅色 / 深色外观", icon: Moon, meta: "外观", run: s.toggleTheme },
     ].filter((c) => !text || c.label.toLowerCase().includes(text));
     return [...assets, ...commands];
-  }, [q, library, projects, layout, view, current, s]);
+  }, [q, matchedAssets, projects, layout, view, current, s, client]);
 
   useEffect(() => setIndex(0), [q]);
   const exec = (i: number) => {
@@ -679,8 +602,8 @@ function SpotlightBody() {
 export function Modals() {
   return (
     <>
-      <Modal name="import">
-        <ImportBody />
+      <Modal name="import" width={540}>
+        <ImportWizard />
       </Modal>
       <Modal name="keys">
         <KeysBody />

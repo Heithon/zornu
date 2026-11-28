@@ -1,14 +1,18 @@
-import { keepPreviousData, useQuery, useQueryClient } from "@tanstack/react-query";
+import { keepPreviousData, useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api } from "./client";
 import type { SearchRequest } from "../types/generated";
 
+export const PAGE_SIZE = 120;
+
 export const qk = {
-  library: ["library"] as const,
   search: (q: SearchRequest) => ["search", q] as const,
+  infiniteSearch: (q: SearchRequest) => ["search", "infinite", q] as const,
+  stats: (q: SearchRequest) => ["stats", q] as const,
   tags: ["tags"] as const,
   projects: ["projects"] as const,
   project: (id: string) => ["project", id] as const,
   feedback: (id: string) => ["feedback", id] as const,
+  mediaProbe: (projectId: string, path: string) => ["mediaProbe", projectId, path] as const,
   manifest: (uid: string) => ["manifest", uid] as const,
   guide: (uid: string) => ["guide", uid] as const,
   health: ["health"] as const,
@@ -16,11 +20,21 @@ export const qk = {
   providers: ["providers"] as const,
 };
 
-/** 整个资产库的 L0 摘要，用于角色计数、浮层计数、选片面板与 Spotlight。 */
-export const useLibrary = () => useQuery({ queryKey: qk.library, queryFn: () => api.search({ limit: 5000 }) });
-
 export const useSearch = (q: SearchRequest) =>
   useQuery({ queryKey: qk.search(q), queryFn: () => api.search(q), placeholderData: keepPreviousData });
+
+export const useInfiniteSearch = (base: Omit<SearchRequest, "limit" | "offset">, pageSize = PAGE_SIZE) =>
+  useInfiniteQuery({
+    queryKey: qk.infiniteSearch({ ...base, limit: pageSize }),
+    initialPageParam: 0,
+    queryFn: ({ pageParam }) => api.search({ ...base, limit: pageSize, offset: pageParam }),
+    getNextPageParam: (lastPage, allPages) =>
+      lastPage.length < pageSize ? undefined : allPages.reduce((sum, page) => sum + page.length, 0),
+    placeholderData: keepPreviousData,
+  });
+
+export const useStats = (q: SearchRequest) =>
+  useQuery({ queryKey: qk.stats(q), queryFn: () => api.stats(q), placeholderData: keepPreviousData });
 
 export const useTags = () => useQuery({ queryKey: qk.tags, queryFn: api.tags, staleTime: 60_000 });
 
@@ -31,6 +45,14 @@ export const useProject = (id: string | null) =>
 
 export const useFeedback = (id: string | null) =>
   useQuery({ queryKey: qk.feedback(id ?? ""), queryFn: () => api.feedback(id ?? ""), enabled: id !== null });
+
+export const useMediaProbe = (projectId: string | null, path: string | null) =>
+  useQuery({
+    queryKey: qk.mediaProbe(projectId ?? "", path ?? ""),
+    queryFn: () => api.mediaProbe(projectId ?? "", path ?? ""),
+    enabled: projectId !== null && path !== null,
+    staleTime: 60_000,
+  });
 
 export const useManifest = (uid: string | null) =>
   useQuery({ queryKey: qk.manifest(uid ?? ""), queryFn: () => api.manifest(uid ?? ""), enabled: uid !== null });
@@ -49,7 +71,7 @@ export function useRefreshProject() {
   const client = useQueryClient();
   return (id?: string) => {
     void client.invalidateQueries({ queryKey: qk.projects });
-    void client.invalidateQueries({ queryKey: qk.library });
+    void client.invalidateQueries({ queryKey: ["stats"] });
     void client.invalidateQueries({ queryKey: ["search"] });
     if (id) {
       void client.invalidateQueries({ queryKey: qk.project(id) });

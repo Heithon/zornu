@@ -1,17 +1,25 @@
 import type {
   AssetManifest,
+  AssetStats,
   AssetSummary,
   ControlledTag,
   CredentialDefinition,
   CredentialPromptEvent,
+  CredentialReceipt,
   CredentialStatus,
   EntryReceipt,
   FeedbackNote,
   ImportReport,
+  LaunchEntryRequest,
+  MediaProbe,
+  OnboardCommitRequest,
+  OnboardProbeReport,
+  OnboardReorientRequest,
   PackageReceipt,
   ProjectIndexRequest,
   ProjectSnapshot,
   SearchRequest,
+  SpatialProfile,
   StageAssetRequest,
   UpdateStatus,
 } from "../types/generated";
@@ -41,13 +49,26 @@ const json = (body: unknown, method = "POST"): RequestInit => ({
   body: JSON.stringify(body),
 });
 
-/** 仅本机工作台可触发的控制请求（外部入口启停、自更新、凭据录入）。 */
+/** 仅本机工作台可触发的控制请求（外部入口启停、自更新、凭据录入、原始资产导入）。 */
 const ui = (): RequestInit => ({ method: "POST", headers: { "x-zornu-ui": "1" } });
+
+const uiJson = (body: unknown, method = "POST"): RequestInit => ({
+  method,
+  headers: { "content-type": "application/json", "x-zornu-ui": "1" },
+  body: JSON.stringify(body),
+});
+
+const uiForm = (body: FormData): RequestInit => ({
+  method: "POST",
+  headers: { "x-zornu-ui": "1" },
+  body,
+});
 
 const seg = (value: string) => encodeURIComponent(value);
 const rel = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 export const projectFileUrl = (projectId: string, path: string) => `/api/projects/${seg(projectId)}/files/${rel(path)}`;
+export const assetPreviewUrl = (uid: string) => `/api/assets/${seg(uid)}/preview`;
 export const assetFileUrl = (uid: string, path: string) => `/api/assets/${seg(uid)}/files/${rel(path)}`;
 export const archiveUrl = (uid: string) => `/api/assets/${seg(uid)}/archive`;
 
@@ -56,11 +77,26 @@ export type ProviderEntry = [CredentialDefinition, CredentialStatus];
 export const api = {
   health: () => request<{ status: string; version: string }>("/api/health"),
   search: (q: SearchRequest) => request<AssetSummary[]>("/api/assets/search", json(q)),
+  stats: (q: SearchRequest) => request<AssetStats>("/api/assets/stats", json(q)),
   manifest: (uid: string) => request<AssetManifest>(`/api/assets/${seg(uid)}`),
   guide: (uid: string) => request<string>(`/api/assets/${seg(uid)}/guide`),
   tags: () => request<ControlledTag[]>("/api/tags"),
   register: (folder_path: string) => request<PackageReceipt>("/api/assets", json({ folder_path })),
   importArchive: (archive_path: string) => request<ImportReport>("/api/assets/import", json({ archive_path })),
+  importArchiveUpload: (file: File) => {
+    const form = new FormData();
+    form.set("file", file, file.name);
+    return request<ImportReport>("/api/assets/import-upload", uiForm(form));
+  },
+  onboardProbe: (file: File) => {
+    const form = new FormData();
+    form.set("file", file, file.name);
+    return request<OnboardProbeReport>("/api/onboarding/probe", uiForm(form));
+  },
+  onboardReorient: (session: string, q: OnboardReorientRequest) =>
+    request<SpatialProfile>(`/api/onboarding/${seg(session)}/reorient`, uiJson(q)),
+  onboardCommit: (session: string, q: OnboardCommitRequest) =>
+    request<PackageReceipt>(`/api/onboarding/${seg(session)}/commit`, uiJson(q)),
   projects: () => request<ProjectSnapshot[]>("/api/projects"),
   project: (id: string) => request<ProjectSnapshot>(`/api/projects/${seg(id)}`),
   indexProject: (q: ProjectIndexRequest) => request<ProjectSnapshot>("/api/projects", json(q)),
@@ -69,18 +105,26 @@ export const api = {
     request<undefined>(`/api/projects/${seg(id)}/assets/${seg(uid)}`, { method: "DELETE" }),
   markRead: (id: string, cp: string) =>
     request<undefined>(`/api/projects/${seg(id)}/checkpoints/${seg(cp)}/read`, { method: "POST" }),
-  feedback: (id: string) => request<FeedbackNote[]>(`/api/projects/${seg(id)}/feedback`),
+  feedback: (id: string, cp?: string) =>
+    request<FeedbackNote[]>(cp ? `/api/projects/${seg(id)}/feedback?checkpoint_id=${seg(cp)}` : `/api/projects/${seg(id)}/feedback`),
   resolve: (id: string, cp: string) =>
     request<FeedbackNote[]>(`/api/projects/${seg(id)}/feedback`, json({ checkpoint_id: cp, mark_resolved: true })),
   addFeedback: (id: string, cp: string, form: FormData) =>
     request<FeedbackNote>(`/api/projects/${seg(id)}/checkpoints/${seg(cp)}/feedback`, { method: "POST", body: form }),
-  launch: (id: string, entry: string) =>
-    request<EntryReceipt>(`/api/projects/${seg(id)}/entries/${seg(entry)}/launch`, ui()),
+  mediaProbe: (id: string, path: string) =>
+    request<MediaProbe>(`/api/projects/${seg(id)}/media-probe/${rel(path)}`),
+  launch: (id: string, entry: string, body: LaunchEntryRequest) =>
+    request<EntryReceipt>(`/api/projects/${seg(id)}/entries/${seg(entry)}/launch`, uiJson(body)),
   stop: (id: string, entry: string) =>
     request<EntryReceipt>(`/api/projects/${seg(id)}/entries/${seg(entry)}/stop`, ui()),
   update: () => request<UpdateStatus>("/api/update"),
+  checkUpdate: () => request<UpdateStatus>("/api/update/check", ui()),
   applyUpdate: () => request<UpdateStatus>("/api/update/apply", ui()),
   providers: () => request<ProviderEntry[]>("/api/credentials/providers"),
+  defineProvider: (definition: CredentialDefinition) =>
+    request<CredentialReceipt>("/api/credentials/providers", uiJson({ definition })),
   promptCredential: (provider: string) =>
     request<CredentialPromptEvent>(`/api/credentials/providers/${seg(provider)}/prompt`, ui()),
+  submitCredentialPrompt: (url: string, fields: Record<string, string>) =>
+    request<CredentialReceipt>(url, uiJson(fields)),
 };
