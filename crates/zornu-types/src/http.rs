@@ -70,7 +70,7 @@ pub struct AssetStats {
     pub facets: BTreeMap<String, u32>,
 }
 
-/// 项目内媒体文件的真实帧率、时长与像素尺寸探测结果。
+/// 项目内媒体文件的真实帧率、时长、像素尺寸与逐帧显示时间戳探测结果。
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
 pub struct MediaProbe {
     #[ts(optional = nullable)]
@@ -81,6 +81,10 @@ pub struct MediaProbe {
     pub width: Option<u32>,
     #[ts(optional = nullable)]
     pub height: Option<u32>,
+    /// 按显示顺序升序排列的逐帧起始时间戳（秒），供变帧率（VFR）视频精确换算帧号与逐帧步进。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[ts(as = "Option<Vec<f64>>", optional)]
+    pub frame_pts: Vec<f64>,
 }
 
 /// 原始文件拖放封装时检测到的主类别。
@@ -118,6 +122,8 @@ pub struct TagMerge {
 pub struct OnboardProbeReport {
     pub session_id: String,
     pub file_name: String,
+    #[serde(default)]
+    pub companion_files: Vec<String>,
     #[ts(type = "number")]
     pub size_bytes: u64,
     pub kind: OnboardKind,
@@ -178,6 +184,11 @@ pub struct OnboardCommitRequest {
     pub provider: Option<String>,
     #[ts(optional = nullable)]
     pub provider_display_name: Option<String>,
+    #[ts(optional = nullable)]
+    pub env_field_map: Option<BTreeMap<String, String>>,
+    #[serde(default)]
+    #[ts(as = "Option<_>", optional)]
+    pub overwrite_provider: bool,
     #[serde(default)]
     #[ts(as = "Option<_>", optional)]
     pub strip_secrets: bool,

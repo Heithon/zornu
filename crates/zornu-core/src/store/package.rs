@@ -161,6 +161,9 @@ impl Package {
         {
             return Err(StoreError::Layout("成品、组件包或连接器需要声明载荷文件"));
         }
+        if manifest.form == AssetForm::Connector && manifest.execution.is_none() {
+            return Err(StoreError::Layout("连接器需要在清单中声明执行入口"));
+        }
         if let Some(exec) = &manifest.execution
             && !matches!(entries.get(exec.entry.as_str()), Some(Some(_)))
         {

@@ -102,6 +102,38 @@ def _parent_cv(left: tuple[int, ...], right: tuple[int, ...]) -> tuple[int, ...]
     return tuple(_compress(_IV, block, 0, 64, 4)[:8])
 
 
+def blake3_bytes(data: bytes) -> tuple[str, int]:
+    size = len(data)
+    if size == 0:
+        words = _compress(_IV, b"\x00" * 64, 0, 0, 1 | 2 | 8)[:8]
+        return struct.pack("<8I", *words).hex(), 0
+    stack: list[tuple[int, ...]] = []
+    chunk_idx = 0
+    pos = 0
+    while pos + 1024 < size:
+        chunk = data[pos : pos + 1024]
+        cv, blk, blen, flags = _chunk_output(chunk, chunk_idx)
+        new_cv = tuple(_compress(cv, blk, chunk_idx, blen, flags)[:8])
+        total_chunks = chunk_idx + 1
+        while total_chunks & 1 == 0:
+            new_cv = _parent_cv(stack.pop(), new_cv)
+            total_chunks >>= 1
+        stack.append(new_cv)
+        pos += 1024
+        chunk_idx += 1
+    last = data[pos:]
+    cv, blk, blen, flags = _chunk_output(last, chunk_idx)
+    if not stack:
+        words = _compress(cv, blk, chunk_idx, blen, flags | 8)[:8]
+        return struct.pack("<8I", *words).hex(), size
+    right = tuple(_compress(cv, blk, chunk_idx, blen, flags)[:8])
+    while len(stack) > 1:
+        right = _parent_cv(stack.pop(), right)
+    left = stack.pop()
+    words = _compress(_IV, struct.pack("<16I", *left, *right), 0, 64, 4 | 8)[:8]
+    return struct.pack("<8I", *words).hex(), size
+
+
 def blake3_file(path: Path) -> tuple[str, int]:
     stack: list[tuple[int, ...]] = []
     chunk_idx = 0
@@ -635,7 +667,13 @@ _TEXT_EXTS = {
 
 def main() -> int:
     parser = argparse.ArgumentParser(description="ZORNU AST & credential stripping inspector")
-    parser.add_argument("input", type=Path, help="Source file or directory to inspect")
+    parser.add_argument("input", nargs="?", type=Path, default=None, help="Source file or directory to inspect")
+    parser.add_argument(
+        "--stdin-name",
+        type=str,
+        default=None,
+        help="Read single file content from stdin using this virtual filename (avoids writing raw secrets to disk)",
+    )
     parser.add_argument(
         "--strip-to",
         type=Path,
@@ -645,42 +683,57 @@ def main() -> int:
     parser.add_argument("--provider", type=str, default=None, help="Explicit credential provider ID")
     args = parser.parse_args()
 
-    src = args.input.resolve()
-    if not src.exists():
-        print(f"待扫描源码路径不存在：{args.input}", file=sys.stderr)
-        return 1
+    stdin_mode = args.stdin_name is not None
+    src: Path | None = None
+    if not stdin_mode:
+        if args.input is None:
+            print("必须指定待扫描源码路径或 --stdin-name", file=sys.stderr)
+            return 1
+        src = args.input.resolve()
+        if not src.exists():
+            print(f"待扫描源码路径不存在：{args.input}", file=sys.stderr)
+            return 1
 
     strip_dest: Path | None = None
     if args.strip_to is not None:
         strip_dest = args.strip_to.resolve()
-        if strip_dest == src or strip_dest.is_relative_to(src):
+        if src is not None and (strip_dest == src or strip_dest.is_relative_to(src)):
             print("--strip-to 目标路径不能覆盖或位于原始输入路径内", file=sys.stderr)
             return 1
 
     try:
-        if src.is_file():
-            targets = [(src, src.name)]
-        else:
-            targets = []
+        mem_targets: list[tuple[Path | None, str, bytes | None]] = []
+        if stdin_mode:
+            clean_name = Path(args.stdin_name).name or "script.py"
+            mem_targets.append((None, clean_name, sys.stdin.buffer.read()))
+        elif src is not None and src.is_file():
+            mem_targets.append((src, src.name, None))
+        elif src is not None:
             for root_dir, dirs, files in os.walk(src):
                 dirs[:] = sorted(d for d in dirs if d not in _SKIP_DIRS)
                 for fn in sorted(files):
                     fp = Path(root_dir) / fn
                     rel = fp.relative_to(src).as_posix()
-                    targets.append((fp, rel))
+                    mem_targets.append((fp, rel, None))
 
         files_manifest: list[dict[str, Any]] = []
         modules: list[dict[str, Any]] = []
         secret_findings: list[dict[str, Any]] = []
         path_hazards: list[dict[str, Any]] = []
         stripped_files: list[dict[str, Any]] = []
+        single_file = stdin_mode or (src is not None and src.is_file())
 
-        for fp, rel in targets:
-            digest, sz = blake3_file(fp)
+        for fp, rel, mem_bytes in mem_targets:
+            if mem_bytes is not None:
+                raw_bytes = mem_bytes
+                digest, sz = blake3_bytes(raw_bytes)
+            else:
+                assert fp is not None
+                digest, sz = blake3_file(fp)
+                raw_bytes = fp.read_bytes()
             files_manifest.append({"file": rel, "size_bytes": sz, "blake3": digest})
 
-            ext = fp.suffix.lower()
-            raw_bytes = fp.read_bytes()
+            ext = Path(rel).suffix.lower()
             is_text = ext in _TEXT_EXTS or b"\x00" not in raw_bytes[:4096]
             spans: list[_SecretSpan] = []
             text = ""
@@ -720,17 +773,19 @@ def main() -> int:
                     modules.append({"file": rel, **_inspect_js_ts(text, ext)})
 
             if strip_dest is not None:
-                out_fp = strip_dest if src.is_file() else (strip_dest / rel)
+                out_fp = strip_dest if single_file else (strip_dest / rel)
                 if is_text and spans:
                     sanitized = _strip_secrets_from_source(text, spans, ext)
                     _atomic_write_bytes(out_fp, sanitized.encode("utf-8"))
-                else:
+                elif fp is not None:
                     out_fp.parent.mkdir(parents=True, exist_ok=True)
                     shutil.copy2(fp, out_fp)
+                else:
+                    _atomic_write_bytes(out_fp, raw_bytes)
                 s_digest, s_sz = blake3_file(out_fp)
                 stripped_files.append(
                     {
-                        "file": out_fp.name if src.is_file() else rel,
+                        "file": out_fp.name if single_file else rel,
                         "size_bytes": s_sz,
                         "blake3": s_digest,
                         "stripped_count": len(spans),
@@ -758,9 +813,10 @@ def main() -> int:
                 "env_map": env_map,
             }
 
+        target_name = (Path(args.stdin_name).name or "script.py") if stdin_mode else (src.name if src is not None else "")
         payload: dict[str, Any] = {
-            "target": src.name,
-            "is_directory": src.is_dir(),
+            "target": target_name,
+            "is_directory": bool(src is not None and src.is_dir()),
             "clean_of_secrets": len(secret_findings) == 0,
             "clean_of_path_hazards": len(path_hazards) == 0,
             "files": files_manifest,

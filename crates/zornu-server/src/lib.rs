@@ -59,6 +59,7 @@ impl AppState {
     pub fn local(home: PathBuf) -> Result<Self> {
         let _store = AssetStore::open_in(&home)?;
         let home = dunce::canonicalize(home)?;
+        onboard::cleanup_stale(&home, std::time::Duration::ZERO);
         Ok(Self {
             inner: Arc::new(Runtime {
                 vault: Vault::new(&home),

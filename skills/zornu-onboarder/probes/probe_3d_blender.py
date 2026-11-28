@@ -951,12 +951,56 @@ def _summarize_geometry(
     }
 
 
+def _write_mesh_cache(
+    cache_path: Path,
+    spatial_profile: dict[str, Any],
+    vertices: list[tuple[float, float, float]],
+    triangles: list[tuple[int, int, int]],
+) -> None:
+    max_tris = 12000
+    sampled_tris = triangles[:: max(1, len(triangles) // max_tris)] if len(triangles) > max_tris else triangles
+    keep: set[int] = set()
+    for a, b, c in sampled_tris:
+        keep.add(a)
+        keep.add(b)
+        keep.add(c)
+    if vertices:
+        for axis in (0, 1, 2):
+            keep.add(min(range(len(vertices)), key=lambda i: vertices[i][axis]))
+            keep.add(max(range(len(vertices)), key=lambda i: vertices[i][axis]))
+    ordered = sorted(i for i in keep if 0 <= i < len(vertices))
+    remap = {old: new for new, old in enumerate(ordered)}
+    compact_verts = [[round(vertices[i][0], 6), round(vertices[i][1], 6), round(vertices[i][2], 6)] for i in ordered]
+    compact_tris = [
+        [remap[a], remap[b], remap[c]]
+        for a, b, c in sampled_tris
+        if a in remap and b in remap and c in remap
+    ]
+    cache_path.parent.mkdir(parents=True, exist_ok=True)
+    body = json.dumps(
+        {"spatial_profile": spatial_profile, "verts": compact_verts, "tris": compact_tris},
+        ensure_ascii=False,
+    ).encode("utf-8")
+    fd, tmp_name = tempfile.mkstemp(prefix=".mesh_", suffix=".json", dir=str(cache_path.parent))
+    try:
+        with os.fdopen(fd, "wb") as fh:
+            fh.write(body)
+            fh.flush()
+            os.fsync(fh.fileno())
+        os.replace(tmp_name, cache_path)
+    except Exception:
+        if os.path.exists(tmp_name):
+            os.unlink(tmp_name)
+        raise
+
+
 def _parse_cli(argv: list[str]) -> argparse.Namespace:
     if "--" in argv:
         argv = argv[argv.index("--") + 1 :]
     parser = argparse.ArgumentParser(description="ZORNU 3D spatial & bone probe")
     parser.add_argument("input", type=Path, help="Path to .glb, .gltf, .obj, .fbx, or .blend")
     parser.add_argument("--preview", type=Path, default=None, help="Output path for 2x2 axis_sheet.png")
+    parser.add_argument("--dump-mesh", type=Path, default=None, help="Output path for cached geometry JSON")
     parser.add_argument("--blender", type=str, default=None, help="Explicit Blender executable path")
     parser.add_argument("--no-blender", action="store_true", help="Force built-in parser for .glb/.gltf/.obj")
     return parser.parse_args(argv)
@@ -992,6 +1036,8 @@ def main() -> int:
             ]
             if args.preview is not None:
                 cmd.extend(["--preview", str(args.preview.resolve())])
+            if args.dump_mesh is not None:
+                cmd.extend(["--dump-mesh", str(args.dump_mesh.resolve())])
             proc = subprocess.run(cmd, capture_output=True, text=True, check=False)
             if proc.returncode != 0:
                 sys.stderr.write(proc.stderr or "Blender 无头解析失败\n")
@@ -1023,6 +1069,12 @@ def main() -> int:
             return 2
 
         digest, size_bytes = blake3_file(model_path)
+        if args.dump_mesh is not None:
+            mesh_target = args.dump_mesh.resolve()
+            if mesh_target == model_path:
+                print("网格缓存路径不能覆盖原始模型文件", file=sys.stderr)
+                return 1
+            _write_mesh_cache(mesh_target, spec["spatial_profile"], verts, tris)
         preview_out: str | None = None
         if args.preview is not None:
             preview_target = args.preview.resolve()

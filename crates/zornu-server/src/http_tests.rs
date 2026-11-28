@@ -859,3 +859,534 @@ async fn serves_distinct_asset_cover_previews_stats_and_raw_file_onboarding() {
 
     service.abort();
 }
+
+fn dir_contains_bytes(root: &std::path::Path, needle: &[u8]) -> bool {
+    let Ok(entries) = fs::read_dir(root) else {
+        return false;
+    };
+    for entry in entries.flatten() {
+        let p = entry.path();
+        if p.is_dir() {
+            if dir_contains_bytes(&p, needle) {
+                return true;
+            }
+        } else if let Ok(bytes) = fs::read(&p)
+            && bytes.windows(needle.len()).any(|w| w == needle)
+        {
+            return true;
+        }
+    }
+    false
+}
+
+fn minimal_vfr_mp4() -> Vec<u8> {
+    let ftyp = mp4_box(b"ftyp", b"isom\x00\x00\x02\x00isomiso2mp41");
+    let mut tkhd_body = vec![0u8; 84];
+    tkhd_body[76..80].copy_from_slice(&(640u32 << 16).to_be_bytes());
+    tkhd_body[80..84].copy_from_slice(&(360u32 << 16).to_be_bytes());
+    let tkhd = mp4_box(b"tkhd", &tkhd_body);
+
+    let mut mdhd_body = vec![0u8; 24];
+    mdhd_body[12..16].copy_from_slice(&3000u32.to_be_bytes());
+    mdhd_body[16..20].copy_from_slice(&6000u32.to_be_bytes());
+    let mdhd = mp4_box(b"mdhd", &mdhd_body);
+
+    let mut hdlr_body = vec![0u8; 24];
+    hdlr_body[8..12].copy_from_slice(b"vide");
+    let hdlr = mp4_box(b"hdlr", &hdlr_body);
+
+    // 10 frames @ 10 fps (delta=300 ticks -> 0.0..0.9s), then 30 frames @ 30 fps (delta=100 ticks -> 1.0..1.967s).
+    let mut stts_body = Vec::new();
+    stts_body.extend_from_slice(&0u32.to_be_bytes());
+    stts_body.extend_from_slice(&2u32.to_be_bytes());
+    stts_body.extend_from_slice(&10u32.to_be_bytes());
+    stts_body.extend_from_slice(&300u32.to_be_bytes());
+    stts_body.extend_from_slice(&30u32.to_be_bytes());
+    stts_body.extend_from_slice(&100u32.to_be_bytes());
+    let stts = mp4_box(b"stts", &stts_body);
+    let stbl = mp4_box(b"stbl", &stts);
+    let minf = mp4_box(b"minf", &stbl);
+
+    let mut mdia_children = Vec::new();
+    mdia_children.extend_from_slice(&mdhd);
+    mdia_children.extend_from_slice(&hdlr);
+    mdia_children.extend_from_slice(&minf);
+    let mdia = mp4_box(b"mdia", &mdia_children);
+
+    let mut trak_children = Vec::new();
+    trak_children.extend_from_slice(&tkhd);
+    trak_children.extend_from_slice(&mdia);
+    let trak = mp4_box(b"trak", &trak_children);
+    let moov = mp4_box(b"moov", &trak);
+
+    let mut file = ftyp;
+    file.extend_from_slice(&moov);
+    file
+}
+
+fn ebml_elem(id: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::from(id);
+    let len = payload.len();
+    if len < 0x7F {
+        out.push(0x80 | (len as u8));
+    } else {
+        out.push(0x40 | ((len >> 8) as u8));
+        out.push((len & 0xFF) as u8);
+    }
+    out.extend_from_slice(payload);
+    out
+}
+
+fn minimal_webm() -> Vec<u8> {
+    let header = ebml_elem(
+        &[0x1A, 0x45, 0xDF, 0xA3],
+        &ebml_elem(&[0x42, 0x82], b"webm"),
+    );
+    let mut info_body = ebml_elem(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes()[1..]);
+    info_body.extend_from_slice(&ebml_elem(&[0x44, 0x89], &2000.0f64.to_be_bytes()));
+    let info = ebml_elem(&[0x15, 0x49, 0xA9, 0x66], &info_body);
+
+    let mut video_meta = ebml_elem(&[0xB0], &640u16.to_be_bytes());
+    video_meta.extend_from_slice(&ebml_elem(&[0xBA], &360u16.to_be_bytes()));
+    let mut track_entry = ebml_elem(&[0xD7], &[1]);
+    track_entry.extend_from_slice(&ebml_elem(&[0x83], &[1]));
+    track_entry.extend_from_slice(&ebml_elem(&[0xE0], &video_meta));
+    let tracks = ebml_elem(&[0x16, 0x54, 0xAE, 0x6B], &ebml_elem(&[0xAE], &track_entry));
+
+    let mut cluster_body = ebml_elem(&[0xE7], &[0]);
+    for rel_ms in [0i16, 500, 1000] {
+        let mut blk = vec![0x81];
+        blk.extend_from_slice(&rel_ms.to_be_bytes());
+        blk.extend_from_slice(&[0x80, 0x00]);
+        cluster_body.extend_from_slice(&ebml_elem(&[0xA3], &blk));
+    }
+    let cluster = ebml_elem(&[0x1F, 0x43, 0xB6, 0x75], &cluster_body);
+
+    let mut seg_body = info;
+    seg_body.extend_from_slice(&tracks);
+    seg_body.extend_from_slice(&cluster);
+    let mut out = header;
+    out.extend_from_slice(&ebml_elem(&[0x18, 0x53, 0x80, 0x67], &seg_body));
+    out
+}
+
+fn loose_gltf_and_bin() -> (Vec<u8>, Vec<u8>) {
+    let mut bin = Vec::new();
+    for v in [[-0.5f32, 0.0, -0.5], [0.5, 0.0, -0.5], [0.0, 1.0, 0.5]] {
+        for c in v {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for idx in [0u16, 1, 2, 0] {
+        bin.extend_from_slice(&idx.to_le_bytes());
+    }
+    let doc = serde_json::json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "DroneRoot", "mesh": 0}],
+        "meshes": [{"name": "DroneMesh", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"uri": "geometry.bin", "byteLength": bin.len()}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 6}
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+        ]
+    });
+    (serde_json::to_vec_pretty(&doc).unwrap(), bin)
+}
+
+#[tokio::test]
+async fn onboarding_never_writes_plaintext_secrets_and_protects_existing_providers() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    fs::create_dir_all(&home).unwrap();
+    let state = AppState::local(home.clone()).unwrap();
+    let (addr, service) = host(state).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api");
+
+    // 1. Pre-register an existing credential provider with custom display_name and handshake.
+    client
+        .post(format!("{base}/credentials/providers"))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "definition": {
+                "provider": "suno",
+                "display_name": "Suno Official Pro",
+                "fields": ["api_key"],
+                "handshake": {
+                    "url": "https://api.suno.example/v1/me",
+                    "field": "api_key",
+                    "header": "Authorization"
+                }
+            }
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap();
+
+    // 2. Probe a dirty script and verify ZERO plaintext bytes exist anywhere on disk before aborting!
+    let raw_secret = format!("sk-live-{}", "ZeroDiskLeakSecret9876543210XyZwVuTs");
+    let dirty_src = format!(
+        "import os\nsuno_token = \"{raw_secret}\"\nprint(os.environ.get('ZORNU_OUTPUT_PATH'))\n"
+    );
+    let (ct, body) = multipart_body(&[("file", Some("suno_v2.py"), dirty_src.as_bytes())]);
+    let probed: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", ct)
+        .body(body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(!dir_contains_bytes(&home, raw_secret.as_bytes()));
+
+    // Abort session (simulate closing wizard) -> session folder is immediately wiped.
+    let abort_res = client
+        .delete(format!("{base}/onboarding/{}", probed.session_id))
+        .header("x-zornu-ui", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(abort_res.status(), StatusCode::NO_CONTENT);
+    assert!(
+        !home
+            .join("tmp")
+            .join("onboard")
+            .join(&probed.session_id)
+            .exists()
+    );
+
+    // 3. Re-probe and attempt commit with conflicting field (`suno_token` vs existing `api_key`) -> 409 Conflict!
+    let (ct2, body2) = multipart_body(&[("file", Some("suno_v2.py"), dirty_src.as_bytes())]);
+    let probed2: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", ct2)
+        .body(body2)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+
+    let conflict = client
+        .post(format!("{base}/onboarding/{}/commit", probed2.session_id))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "suno-v2",
+            "version": "1.0.0",
+            "name": "Suno V2",
+            "role": "generator",
+            "form": "connector",
+            "modality": "code",
+            "category": "声音与文字",
+            "tags": [],
+            "summary": "conflict check",
+            "provider": "suno",
+            "strip_secrets": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+
+    // Commit reusing existing `api_key` field via `env_field_map` -> 201 Created, original provider preserved!
+    let mapped_commit = client
+        .post(format!("{base}/onboarding/{}/commit", probed2.session_id))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "suno-v2",
+            "version": "1.0.0",
+            "name": "Suno V2",
+            "role": "generator",
+            "form": "connector",
+            "modality": "code",
+            "category": "声音与文字",
+            "tags": [],
+            "summary": "reused provider",
+            "provider": "suno",
+            "env_field_map": { "api_key": "ZORNU_CRED_SUNO_TOKEN" },
+            "strip_secrets": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(mapped_commit.status(), StatusCode::CREATED);
+
+    let providers: Vec<(
+        zornu_types::CredentialDefinition,
+        zornu_types::CredentialStatus,
+    )> = client
+        .get(format!("{base}/credentials/providers"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let suno_def = &providers
+        .iter()
+        .find(|(d, _)| d.provider == "suno")
+        .unwrap()
+        .0;
+    assert_eq!(suno_def.display_name, "Suno Official Pro");
+    assert_eq!(suno_def.fields, vec!["api_key".to_owned()]);
+    assert!(suno_def.handshake.is_some());
+
+    // 4. Clean secret-free Python script chosen as `connector` gets valid `execution` block.
+    let clean_py =
+        b"import os, pathlib\npathlib.Path(os.environ['ZORNU_OUTPUT_PATH']).write_text('ok')\n";
+    let (ct3, body3) = multipart_body(&[("file", Some("beat_synth.py"), clean_py.as_slice())]);
+    let clean_probe: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", ct3)
+        .body(body3)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let clean_commit = client
+        .post(format!(
+            "{base}/onboarding/{}/commit",
+            clean_probe.session_id
+        ))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "beat-synth",
+            "version": "1.0.0",
+            "name": "Beat Synth",
+            "role": "generator",
+            "form": "connector",
+            "modality": "code",
+            "category": "声音与文字",
+            "tags": [],
+            "summary": "clean connector",
+            "strip_secrets": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(clean_commit.status(), StatusCode::CREATED);
+    let clean_manifest: zornu_types::AssetManifest = client
+        .get(format!("{base}/assets/beat-synth@1.0.0"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let exec = clean_manifest
+        .execution
+        .expect("connector must have execution");
+    assert_eq!(exec.driver, zornu_types::Driver::UvScript);
+    assert_eq!(exec.entry.as_str(), "files/beat_synth.py");
+    assert!(!dir_contains_bytes(&home, raw_secret.as_bytes()));
+
+    service.abort();
+}
+
+#[tokio::test]
+async fn probes_vfr_mp4_native_webm_loose_gltf_and_cached_fbx_reorient() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let project = temp.path().join("vfr_proj");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("vfr.mp4"), minimal_vfr_mp4()).unwrap();
+    fs::write(project.join("clip.webm"), minimal_webm()).unwrap();
+
+    // Direct EBML reader check guarantees zero dependency on external `ffprobe`.
+    let mut webm_file = std::fs::File::open(project.join("clip.webm")).unwrap();
+    let direct_webm = crate::media::probe_ebml_reader(&mut webm_file).expect("native webm probe");
+    assert_eq!(direct_webm.width, Some(640));
+    assert_eq!(direct_webm.height, Some(360));
+    assert_eq!(direct_webm.duration_sec, Some(2.0));
+    assert_eq!(direct_webm.frame_pts, vec![0.0, 0.5, 1.0]);
+
+    let state = AppState::local(home.clone()).unwrap();
+    let proj_dir = project.clone();
+    let project_id = state
+        .with_store(move |s| {
+            Ok(
+                s.index_project(&proj_dir, Some("VFR Film"), Some(ProjectType::Video))?
+                    .manifest
+                    .project_id,
+            )
+        })
+        .await
+        .unwrap();
+
+    let (addr, service) = host(state).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api");
+
+    // 1. VFR MP4 returns per-frame PTS where frame #10 (not #20!) sits at 1.0s.
+    let vfr_probe: zornu_types::MediaProbe = client
+        .get(format!("{base}/projects/{project_id}/media-probe/vfr.mp4"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(vfr_probe.frame_pts.len(), 40);
+    assert!((vfr_probe.frame_pts[10] - 1.0).abs() < 1e-4);
+
+    // 2. WebM route also returns exact frame_pts.
+    let webm_probe: zornu_types::MediaProbe = client
+        .get(format!(
+            "{base}/projects/{project_id}/media-probe/clip.webm"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(webm_probe.frame_pts, vec![0.0, 0.5, 1.0]);
+
+    // 3. Multi-file loose .gltf + geometry.bin onboarding (uploaded with .bin first, .gltf second).
+    let (gltf_json, gltf_bin) = loose_gltf_and_bin();
+    let (gltf_ct, gltf_body) = multipart_body(&[
+        ("file", Some("geometry.bin"), gltf_bin.as_slice()),
+        ("file", Some("drone.gltf"), gltf_json.as_slice()),
+    ]);
+    let gltf_probe: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", gltf_ct)
+        .body(gltf_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(gltf_probe.file_name, "drone.gltf");
+    assert_eq!(gltf_probe.companion_files, vec!["geometry.bin".to_owned()]);
+    assert_eq!(gltf_probe.triangle_count, Some(1));
+
+    let gltf_commit = client
+        .post(format!(
+            "{base}/onboarding/{}/commit",
+            gltf_probe.session_id
+        ))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "loose-drone",
+            "version": "1.0.0",
+            "name": "Loose Drone",
+            "role": "material",
+            "form": "solid",
+            "modality": "3d",
+            "category": "角色与物体",
+            "tags": [],
+            "summary": "gltf + bin",
+            "spatial_profile": gltf_probe.spatial_profile,
+            "strip_secrets": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(gltf_commit.status(), StatusCode::CREATED);
+    let drone_manifest: zornu_types::AssetManifest = client
+        .get(format!("{base}/assets/loose-drone@1.0.0"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let paths: Vec<&str> = drone_manifest
+        .files
+        .iter()
+        .map(|f| f.path.as_str())
+        .collect();
+    assert!(paths.contains(&"files/drone.gltf"));
+    assert!(paths.contains(&"files/geometry.bin"));
+
+    // 4. Cached geometry reorient works on .fbx / .blend sessions without falling back to glTF parser.
+    let fbx_sid = "0123456789abcdef0123456789abcdef";
+    let fbx_root = home.join("tmp").join("onboard").join(fbx_sid);
+    fs::create_dir_all(fbx_root.join("stage").join("previews")).unwrap();
+    fs::write(
+        fbx_root.join("session.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "file_name": "hero_rig.fbx",
+            "companion_files": [],
+            "kind": "3d",
+            "suggested_auth": null,
+            "suggested_driver": null
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+    fs::write(
+        fbx_root.join("stage").join("mesh_cache.json"),
+        serde_json::to_vec(&serde_json::json!({
+            "spatial_profile": {
+                "unit_scale": 1.0,
+                "up_axis": "+Z",
+                "forward_axis": "-Y",
+                "ground_offset": 0.0,
+                "host_slots": null
+            },
+            "verts": [[-0.5, -0.5, 0.0], [0.5, -0.5, 0.0], [0.0, 0.5, 1.5]],
+            "tris": [[0, 1, 2]]
+        }))
+        .unwrap(),
+    )
+    .unwrap();
+
+    let fbx_reorient: zornu_types::SpatialProfile = client
+        .post(format!("{base}/onboarding/{fbx_sid}/reorient"))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({ "up_axis": "+Z", "forward_axis": "+X", "yaw_quarters": 1 }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(fbx_reorient.up_axis, "+Z");
+    assert_eq!(fbx_reorient.forward_axis, "+X");
+    let fbx_png = client
+        .get(format!("{base}/onboarding/{fbx_sid}/preview"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(fbx_png.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    service.abort();
+}

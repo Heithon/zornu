@@ -160,17 +160,21 @@ export type LaunchEntryRequest = { workspace_dir: string, entry: ProjectEntry, }
 
 export type MatchMode = "all" | "any";
 
-export type MediaProbe = { fps?: number | null, duration_sec?: number | null, width?: number | null, height?: number | null, };
+export type MediaProbe = { fps?: number | null, duration_sec?: number | null, width?: number | null, height?: number | null,
+/**
+ * 按显示顺序升序排列的逐帧起始时间戳（秒），供变帧率（VFR）视频精确换算帧号与逐帧步进。
+ */
+frame_pts?: Array<number>, };
 
 export type Modality = "3d" | "2d" | "audio" | "video" | "code" | "doc";
 
 export type NormalizedCoord = number;
 
-export type OnboardCommitRequest = { id: string, version: string, name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, tags: Array<ControlledTag>, summary: string, spatial_profile?: SpatialProfile | null, provider?: string | null, provider_display_name?: string | null, strip_secrets?: boolean, };
+export type OnboardCommitRequest = { id: string, version: string, name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, tags: Array<ControlledTag>, summary: string, spatial_profile?: SpatialProfile | null, provider?: string | null, provider_display_name?: string | null, env_field_map?: { [key in string]?: string } | null, overwrite_provider?: boolean, strip_secrets?: boolean, };
 
 export type OnboardKind = "3d" | "media" | "code" | "doc";
 
-export type OnboardProbeReport = { session_id: string, file_name: string, size_bytes: number, kind: OnboardKind, suggested_id: string, suggested_name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, summary: string, tags: Array<ControlledTag>, merged_tags: Array<TagMerge>, tag_aliases: { [key in string]?: ControlledTag }, preview_url?: string | null, spatial_profile?: SpatialProfile | null, vertex_count?: number | null, triangle_count?: number | null, bone_count?: number | null, secret_findings: Array<SecretFinding>, suggested_auth?: Auth | null, suggested_driver?: Driver | null, };
+export type OnboardProbeReport = { session_id: string, file_name: string, companion_files: Array<string>, size_bytes: number, kind: OnboardKind, suggested_id: string, suggested_name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, summary: string, tags: Array<ControlledTag>, merged_tags: Array<TagMerge>, tag_aliases: { [key in string]?: ControlledTag }, preview_url?: string | null, spatial_profile?: SpatialProfile | null, vertex_count?: number | null, triangle_count?: number | null, bone_count?: number | null, secret_findings: Array<SecretFinding>, suggested_auth?: Auth | null, suggested_driver?: Driver | null, };
 
 export type OnboardReorientRequest = { up_axis: string, forward_axis: string, yaw_quarters?: number, };
 

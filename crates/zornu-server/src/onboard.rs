@@ -1,12 +1,12 @@
-//! 工作台原始文件拖放标准化向导：调用内置探针提取规格、四视图标尺图与脱敏密钥差异，确认后封装入库。
+//! 工作台原始文件拖放标准化向导：内存扫描脱敏、多文件配套入库、四视图缓存重绘与凭据服务复用保护。
 use std::{
-    collections::BTreeMap,
+    collections::{BTreeMap, HashSet},
     env,
     ffi::OsStr,
     fs,
     io::{self, Write},
     path::{Path, PathBuf},
-    process::Command,
+    process::{Command, Stdio},
     time::{Duration, SystemTime},
 };
 
@@ -16,11 +16,12 @@ use axum::{
     http::{StatusCode, header},
     middleware,
     response::{IntoResponse, Response},
-    routing::{get, post},
+    routing::{delete, get, post},
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use zornu_core::db;
+use zeroize::Zeroizing;
+use zornu_core::{db, vault::Vault};
 use zornu_types::{
     AssetFile, AssetForm, AssetManifest, AssetRole, Auth, Category, ControlledTag,
     CredentialDefinition, Driver, Execution, HostSlot, Modality, OnboardCommitRequest, OnboardKind,
@@ -43,11 +44,11 @@ import importlib.util, json, math, pathlib, sys
 spec = importlib.util.spec_from_file_location("p3d", sys.argv[1])
 p3d = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(p3d)
-model = pathlib.Path(sys.argv[2])
+cache = json.loads(pathlib.Path(sys.argv[2]).read_text(encoding="utf-8"))
 out = pathlib.Path(sys.argv[3])
 up_axis, forward_axis, quarters = sys.argv[4], sys.argv[5], int(sys.argv[6]) % 4
-ext = model.suffix.lower()
-info, verts, tris = p3d._probe_obj_native(model) if ext == ".obj" else p3d._probe_gltf_native(model)
+verts = [(float(v[0]), float(v[1]), float(v[2])) for v in cache.get("verts", [])]
+tris = [(int(t[0]), int(t[1]), int(t[2])) for t in cache.get("tris", [])]
 ang = quarters * (math.pi * 0.5)
 ca, sa = round(math.cos(ang), 6), round(math.sin(ang), 6)
 z_up = up_axis.endswith("Z")
@@ -66,7 +67,8 @@ else:
 up_idx = 2 if z_up else 1
 ground = round(-bmin[up_idx], 6) or 0.0
 p3d.render_axis_sheet(out, verts, tris, bmin, bmax, up_axis)
-sp = info["spatial_profile"]
+sp = dict(cache.get("spatial_profile") or {})
+sp["unit_scale"] = float(sp.get("unit_scale", 1.0))
 sp["up_axis"] = up_axis
 sp["forward_axis"] = forward_axis
 sp["ground_offset"] = ground
@@ -76,9 +78,34 @@ print(json.dumps(sp, ensure_ascii=False))
 #[derive(Serialize, Deserialize)]
 struct SessionMeta {
     file_name: String,
+    #[serde(default)]
+    companion_files: Vec<String>,
     kind: OnboardKind,
     suggested_auth: Option<Auth>,
     suggested_driver: Option<Driver>,
+}
+
+struct SessionGuard {
+    dir: PathBuf,
+    keep: bool,
+}
+
+impl SessionGuard {
+    fn new(dir: PathBuf) -> Self {
+        Self { dir, keep: false }
+    }
+
+    fn disarm(&mut self) {
+        self.keep = true;
+    }
+}
+
+impl Drop for SessionGuard {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = fs::remove_dir_all(&self.dir);
+        }
+    }
 }
 
 pub(crate) fn router() -> Router<AppState> {
@@ -89,6 +116,7 @@ pub(crate) fn router() -> Router<AppState> {
         )
         .route("/api/onboarding/{session}/reorient", post(reorient))
         .route("/api/onboarding/{session}/commit", post(commit))
+        .route("/api/onboarding/{session}", delete(abort_session))
         .route_layer(middleware::from_fn(require_ui));
     Router::new()
         .route("/api/onboarding/{session}/preview", get(preview))
@@ -109,19 +137,24 @@ fn session_dir(home: &Path, id: &str) -> HttpResult<PathBuf> {
     Ok(home.join("tmp").join("onboard").join(id))
 }
 
-fn prune_old_sessions(base: &Path) {
+pub(crate) fn cleanup_stale(home: &Path, max_age: Duration) {
+    let base = home.join("tmp").join("onboard");
     let Ok(entries) = fs::read_dir(base) else {
         return;
     };
     let now = SystemTime::now();
     for entry in entries.flatten() {
-        let stale = entry
-            .metadata()
-            .and_then(|m| m.modified())
-            .ok()
-            .and_then(|t| now.duration_since(t).ok())
-            .is_some_and(|age| age > Duration::from_secs(3600));
-        if stale {
+        let remove = if max_age.is_zero() {
+            true
+        } else {
+            entry
+                .metadata()
+                .and_then(|m| m.modified())
+                .ok()
+                .and_then(|t| now.duration_since(t).ok())
+                .is_some_and(|age| age > max_age)
+        };
+        if remove {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
@@ -167,13 +200,57 @@ fn slug_id(stem: &str) -> String {
     }
 }
 
-fn classify_ext(ext: &str) -> Option<OnboardKind> {
+fn file_ext_lower(name: &str) -> String {
+    Path::new(name)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase()
+}
+
+fn classify_ext(ext: &str) -> Option<(OnboardKind, u8)> {
     match ext {
-        "glb" | "gltf" | "obj" | "fbx" | "blend" => Some(OnboardKind::Model3d),
-        "mp4" | "mov" | "webm" | "mkv" | "wav" | "mp3" | "flac" | "ogg" | "m4a" | "aac" | "png"
-        | "jpg" | "jpeg" | "webp" | "bmp" => Some(OnboardKind::Media),
-        "py" | "js" | "mjs" | "cjs" | "ts" | "tsx" => Some(OnboardKind::Code),
-        "md" | "txt" | "json" | "toml" | "yaml" | "yml" => Some(OnboardKind::Doc),
+        "glb" | "gltf" | "obj" | "fbx" | "blend" => Some((OnboardKind::Model3d, 0)),
+        "py" | "js" | "mjs" | "cjs" | "ts" | "tsx" => Some((OnboardKind::Code, 1)),
+        "mp4" | "mov" | "webm" | "mkv" | "wav" | "mp3" | "flac" | "ogg" | "m4a" | "aac" => {
+            Some((OnboardKind::Media, 2))
+        }
+        "png" | "jpg" | "jpeg" | "webp" | "bmp" => Some((OnboardKind::Media, 3)),
+        "md" | "txt" | "json" | "toml" | "yaml" | "yml" => Some((OnboardKind::Doc, 4)),
+        _ => None,
+    }
+}
+
+fn is_companion_ext(ext: &str) -> bool {
+    matches!(
+        ext,
+        "bin" | "mtl" | "glsl" | "wgsl" | "vert" | "frag" | "ktx2" | "dds" | "hdr" | "exr"
+    ) || classify_ext(ext).is_some()
+}
+
+fn needs_memory_sanitization(ext: &str) -> bool {
+    matches!(
+        ext,
+        "py" | "js"
+            | "mjs"
+            | "cjs"
+            | "ts"
+            | "tsx"
+            | "md"
+            | "txt"
+            | "json"
+            | "toml"
+            | "yaml"
+            | "yml"
+            | "sh"
+            | "ps1"
+    )
+}
+
+fn fallback_driver(ext: &str) -> Option<Driver> {
+    match ext {
+        "py" => Some(Driver::UvScript),
+        "js" | "mjs" | "cjs" | "ts" | "tsx" => Some(Driver::NodeScript),
         _ => None,
     }
 }
@@ -213,17 +290,38 @@ fn find_in_path(name: &str) -> Option<PathBuf> {
     None
 }
 
-fn spawn_quiet(bin: &Path, args: &[&OsStr]) -> Option<std::process::Output> {
+fn spawn_quiet(
+    bin: &Path,
+    args: &[&OsStr],
+    stdin_bytes: Option<&[u8]>,
+) -> Option<std::process::Output> {
     let mut cmd = Command::new(bin);
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    cmd.args(args).output().ok()
+    cmd.args(args)
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .stdin(if stdin_bytes.is_some() {
+            Stdio::piped()
+        } else {
+            Stdio::null()
+        });
+    let mut child = cmd.spawn().ok()?;
+    if let Some(payload) = stdin_bytes {
+        let mut handle = child.stdin.take()?;
+        let _ = handle.write_all(payload);
+    }
+    child.wait_with_output().ok()
 }
 
-fn run_python_script(script: &Path, tail: &[&OsStr]) -> Result<Value, String> {
+fn run_python_script(
+    script: &Path,
+    tail: &[&OsStr],
+    stdin_bytes: Option<&[u8]>,
+) -> Result<Value, String> {
     let mut last_err = String::from("未找到可用的 uv 或 Python 3.11+ 运行时");
     if let Some(uv) = find_in_path("uv") {
         let mut args: Vec<&OsStr> = vec![
@@ -233,7 +331,7 @@ fn run_python_script(script: &Path, tail: &[&OsStr]) -> Result<Value, String> {
             script.as_os_str(),
         ];
         args.extend_from_slice(tail);
-        if let Some(out) = spawn_quiet(&uv, &args) {
+        if let Some(out) = spawn_quiet(&uv, &args, stdin_bytes) {
             if out.status.success()
                 && let Ok(val) = serde_json::from_slice::<Value>(&out.stdout)
             {
@@ -248,7 +346,7 @@ fn run_python_script(script: &Path, tail: &[&OsStr]) -> Result<Value, String> {
         };
         let mut args = vec![script.as_os_str()];
         args.extend_from_slice(tail);
-        if let Some(out) = spawn_quiet(&bin, &args) {
+        if let Some(out) = spawn_quiet(&bin, &args, stdin_bytes) {
             if out.status.success()
                 && let Ok(val) = serde_json::from_slice::<Value>(&out.stdout)
             {
@@ -377,31 +475,36 @@ fn parse_3d_fields(
     }
 }
 
-fn parse_code_fields(
-    spec: &Value,
-    ext: &str,
-) -> (Vec<SecretFinding>, Option<Auth>, Option<Driver>) {
-    let findings = spec
-        .get("secret_findings")
+fn extract_findings(spec: &Value) -> Vec<SecretFinding> {
+    spec.get("secret_findings")
         .and_then(Value::as_array)
         .map(|arr| {
             arr.iter()
                 .filter_map(|item| {
+                    let file = item.get("file")?.as_str()?.to_owned();
+                    let ext = file_ext_lower(&file);
                     let variable = item.get("variable")?.as_str()?.to_owned();
                     let suggested_env = item.get("suggested_env")?.as_str()?.to_owned();
                     Some(SecretFinding {
-                        file: item.get("file")?.as_str()?.to_owned(),
+                        file,
                         line: u32::try_from(item.get("line")?.as_u64()?).ok()?,
-                        replacement: replacement_expr(ext, &suggested_env, &variable),
+                        replacement: replacement_expr(&ext, &suggested_env, &variable),
                         variable,
                         field_name: item.get("field_name")?.as_str()?.to_owned(),
                         suggested_env,
                         redacted_preview: item.get("redacted_preview")?.as_str()?.to_owned(),
                     })
                 })
-                .collect::<Vec<_>>()
+                .collect()
         })
-        .unwrap_or_default();
+        .unwrap_or_default()
+}
+
+fn parse_code_fields(
+    spec: &Value,
+    ext: &str,
+) -> (Vec<SecretFinding>, Option<Auth>, Option<Driver>) {
+    let findings = extract_findings(spec);
     let suggested_auth = spec.get("suggested_auth").and_then(|v| {
         if v.is_null() {
             return None;
@@ -417,33 +520,98 @@ fn parse_code_fields(
         .and_then(|m| m.first())
         .and_then(|m| m.get("suggested_driver"))
         .and_then(|d| serde_json::from_value::<Driver>(d.clone()).ok())
-        .or(match ext {
-            "py" => Some(Driver::UvScript),
-            "js" | "mjs" | "cjs" | "ts" | "tsx" => Some(Driver::NodeScript),
-            _ => None,
-        });
+        .or_else(|| fallback_driver(ext));
     (findings, suggested_auth, driver)
 }
 
-async fn read_uploaded_file(mut form: Multipart) -> HttpResult<(String, Vec<u8>)> {
+type UploadedFile = (String, Zeroizing<Vec<u8>>);
+
+async fn read_uploaded_files(mut form: Multipart) -> HttpResult<Vec<UploadedFile>> {
+    let mut files = Vec::new();
+    let mut seen = HashSet::new();
     while let Some(field) = form
         .next_field()
         .await
         .map_err(|e| HttpError(e.status(), e.body_text()))?
     {
-        if field.name() == Some("file") {
-            let name = sanitize_filename(field.file_name().unwrap_or("asset.bin"));
-            let data = field
-                .bytes()
-                .await
-                .map_err(|e| HttpError(e.status(), e.body_text()))?;
-            if data.is_empty() {
-                return Err(HttpError::bad("上传文件不能为空"));
-            }
-            return Ok((name, data.into()));
+        if field.name() != Some("file") {
+            continue;
+        }
+        let name = sanitize_filename(field.file_name().unwrap_or("asset.bin"));
+        if !seen.insert(name.to_ascii_lowercase()) {
+            return Err(HttpError::bad(&format!("上传文件存在同名冲突：{name}")));
+        }
+        let data = field
+            .bytes()
+            .await
+            .map_err(|e| HttpError(e.status(), e.body_text()))?;
+        if data.is_empty() {
+            return Err(HttpError::bad(&format!("上传文件不能为空：{name}")));
+        }
+        files.push((name, Zeroizing::new(data.into())));
+    }
+    if files.is_empty() {
+        return Err(HttpError::bad("缺少上传文件字段 file"));
+    }
+    Ok(files)
+}
+
+fn select_primary_file(files: &[UploadedFile]) -> HttpResult<(usize, OnboardKind)> {
+    let mut best: Option<(usize, OnboardKind, u8)> = None;
+    for (idx, (name, _)) in files.iter().enumerate() {
+        let ext = file_ext_lower(name);
+        if !is_companion_ext(&ext) {
+            return Err(HttpError::bad(&format!(
+                "暂不支持该原始文件扩展名（{name}），请拖入 3D/音视频/图像/代码/文档或分享包"
+            )));
+        }
+        if let Some((kind, rank)) = classify_ext(&ext)
+            && best.is_none_or(|(_, _, prev_rank)| rank < prev_rank)
+        {
+            best = Some((idx, kind, rank));
         }
     }
-    Err(HttpError::bad("缺少上传文件字段 file"))
+    best.map(|(idx, kind, _)| (idx, kind)).ok_or_else(|| {
+        HttpError::bad("未找到主资产文件（例如拖入 .bin 缓冲文件时请一并拖入对应的 .gltf 主文件）")
+    })
+}
+
+/// 将上传文件写入会话载荷区：所有脚本/配置/文本均通过内存 stdin 扫描并直接落盘脱敏版本，严禁明文密钥落盘。
+fn stage_session_files(
+    probes: &Path,
+    payload_dir: &Path,
+    files: &[UploadedFile],
+    primary_idx: usize,
+) -> HttpResult<(Option<Value>, Vec<SecretFinding>)> {
+    fs::create_dir_all(payload_dir).map_err(anyhow::Error::from)?;
+    let inspector = probes.join("inspect_code_ast.py");
+    let mut primary_code_spec = None;
+    let mut extra_findings = Vec::new();
+    for (idx, (name, bytes)) in files.iter().enumerate() {
+        let ext = file_ext_lower(name);
+        let dest = payload_dir.join(name);
+        if needs_memory_sanitization(&ext) {
+            let spec = run_python_script(
+                &inspector,
+                &[
+                    OsStr::new("--stdin-name"),
+                    OsStr::new(name),
+                    OsStr::new("--strip-to"),
+                    dest.as_os_str(),
+                ],
+                Some(bytes.as_slice()),
+            )
+            .map_err(|e| HttpError::bad(&e))?;
+            if idx == primary_idx {
+                primary_code_spec = Some(spec);
+            } else {
+                extra_findings.extend(extract_findings(&spec));
+            }
+        } else {
+            fs::write(&dest, bytes.as_slice()).map_err(anyhow::Error::from)?;
+        }
+    }
+    Ok((primary_code_spec, extra_findings))
 }
 
 fn new_session_id() -> HttpResult<String> {
@@ -457,35 +625,79 @@ fn new_session_id() -> HttpResult<String> {
     Ok(hex)
 }
 
+fn probe_media_fields(
+    probes: &Path,
+    primary_staged: &Path,
+    preview_path: &Path,
+    file_name: &str,
+) -> HttpResult<(Modality, Category, String)> {
+    let spec = run_python_script(
+        &probes.join("probe_media.py"),
+        &[
+            primary_staged.as_os_str(),
+            OsStr::new("--preview"),
+            preview_path.as_os_str(),
+        ],
+        None,
+    )
+    .map_err(|e| HttpError::bad(&e))?;
+    let (modality, category) = match spec.get("modality").and_then(Value::as_str) {
+        Some("audio") => (Modality::Audio, Category::Sound),
+        Some("video") => (Modality::Video, Category::Visuals),
+        _ => (Modality::Image2d, Category::Environment),
+    };
+    let dur = spec.get("duration_sec").and_then(Value::as_f64);
+    let fps = spec.get("fps").and_then(Value::as_f64);
+    let summary = match (modality, dur, fps) {
+        (Modality::Video, Some(d), Some(f)) => format!("视频素材（{d:.2}s · {f} fps）"),
+        (Modality::Audio, Some(d), _) => format!("音频素材（{d:.2}s）"),
+        _ => format!("{file_name} 媒体素材包"),
+    };
+    Ok((modality, category, summary))
+}
+
+fn read_doc_headline(path: &Path) -> Option<String> {
+    let text = fs::read_to_string(path).ok()?;
+    let line = text
+        .lines()
+        .map(|l| l.trim().trim_start_matches('#').trim())
+        .find(|l| !l.is_empty())?;
+    Some(line.chars().take(80).collect())
+}
+
 fn build_probe_report(
     home: &Path,
     session_id: String,
-    file_name: String,
-    bytes: &[u8],
+    files: &[UploadedFile],
 ) -> Result<OnboardProbeReport, HttpError> {
-    let ext = Path::new(&file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("")
-        .to_ascii_lowercase();
-    let Some(kind) = classify_ext(&ext) else {
-        return Err(HttpError::bad(
-            "暂不支持该原始文件扩展名，请拖入 3D/音视频/图像/代码/文档或分享包",
-        ));
-    };
+    let (primary_idx, kind) = select_primary_file(files)?;
+    let file_name = files[primary_idx].0.clone();
+    let ext = file_ext_lower(&file_name);
+    let companion_files: Vec<String> = files
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| *i != primary_idx)
+        .map(|(_, (n, _))| n.clone())
+        .collect();
+    let total_bytes: u64 = files.iter().map(|(_, b)| b.len() as u64).sum();
+
+    cleanup_stale(home, Duration::from_secs(900));
     let onboard_base = home.join("tmp").join("onboard");
     fs::create_dir_all(&onboard_base).map_err(anyhow::Error::from)?;
-    prune_old_sessions(&onboard_base);
     let root = onboard_base.join(&session_id);
-    let raw_dir = root.join("raw");
-    let preview_path = root.join("stage").join("previews").join("preview.png");
-    fs::create_dir_all(&raw_dir).map_err(anyhow::Error::from)?;
-    fs::create_dir_all(preview_path.parent().expect("preview parent"))
-        .map_err(anyhow::Error::from)?;
-    let raw_file = raw_dir.join(&file_name);
-    fs::write(&raw_file, bytes).map_err(anyhow::Error::from)?;
+    let mut guard = SessionGuard::new(root.clone());
 
     let probes = ensure_probe_scripts(home).map_err(anyhow::Error::from)?;
+    let payload_dir = root.join("payload");
+    let preview_path = root.join("stage").join("previews").join("preview.png");
+    let mesh_cache = root.join("stage").join("mesh_cache.json");
+    fs::create_dir_all(preview_path.parent().expect("preview parent"))
+        .map_err(anyhow::Error::from)?;
+
+    let (primary_code_spec, extra_findings) =
+        stage_session_files(&probes, &payload_dir, files, primary_idx)?;
+    let primary_staged = payload_dir.join(&file_name);
+
     let conn = db::open_in(home).map_err(anyhow::Error::from)?;
     let known_tags = db::list_tags(&conn, None, false).map_err(anyhow::Error::from)?;
     let tag_aliases = db::list_tag_aliases(&conn).map_err(anyhow::Error::from)?;
@@ -509,7 +721,7 @@ fn build_probe_report(
     let mut vertex_count = None;
     let mut triangle_count = None;
     let mut bone_count = None;
-    let mut secret_findings = Vec::new();
+    let mut secret_findings = extra_findings;
     let mut suggested_auth = None;
     let mut suggested_driver = None;
 
@@ -520,10 +732,13 @@ fn build_probe_report(
             let spec = run_python_script(
                 &probes.join("probe_3d_blender.py"),
                 &[
-                    raw_file.as_os_str(),
+                    primary_staged.as_os_str(),
                     OsStr::new("--preview"),
                     preview_path.as_os_str(),
+                    OsStr::new("--dump-mesh"),
+                    mesh_cache.as_os_str(),
                 ],
+                None,
             )
             .map_err(|e| HttpError::bad(&e))?;
             let parsed = parse_3d_fields(&spec, &stem_low, &known_tags, &tag_aliases);
@@ -536,46 +751,20 @@ fn build_probe_report(
             merged_tags = parsed.merged_tags;
         }
         OnboardKind::Media => {
-            let spec = run_python_script(
-                &probes.join("probe_media.py"),
-                &[
-                    raw_file.as_os_str(),
-                    OsStr::new("--preview"),
-                    preview_path.as_os_str(),
-                ],
-            )
-            .map_err(|e| HttpError::bad(&e))?;
-            modality = match spec.get("modality").and_then(Value::as_str) {
-                Some("audio") => {
-                    category = Category::Sound;
-                    Modality::Audio
-                }
-                Some("video") => {
-                    category = Category::Visuals;
-                    Modality::Video
-                }
-                _ => {
-                    category = Category::Environment;
-                    Modality::Image2d
-                }
-            };
-            let dur = spec.get("duration_sec").and_then(Value::as_f64);
-            let fps = spec.get("fps").and_then(Value::as_f64);
-            summary = match (modality, dur, fps) {
-                (Modality::Video, Some(d), Some(f)) => format!("视频素材（{d:.2}s · {f} fps）"),
-                (Modality::Audio, Some(d), _) => format!("音频素材（{d:.2}s）"),
-                _ => format!("{file_name} 媒体素材包"),
-            };
+            let (m, c, s) =
+                probe_media_fields(&probes, &primary_staged, &preview_path, &file_name)?;
+            modality = m;
+            category = c;
+            summary = s;
         }
         OnboardKind::Code => {
             modality = Modality::Code;
-            let spec =
-                run_python_script(&probes.join("inspect_code_ast.py"), &[raw_file.as_os_str()])
-                    .map_err(|e| HttpError::bad(&e))?;
-            let parsed = parse_code_fields(&spec, &ext);
-            secret_findings = parsed.0;
-            suggested_auth = parsed.1;
-            suggested_driver = parsed.2;
+            let spec = primary_code_spec.ok_or_else(|| HttpError::bad("源码静态分析结果缺失"))?;
+            let (mut primary_findings, auth, driver) = parse_code_fields(&spec, &ext);
+            primary_findings.extend(secret_findings);
+            secret_findings = primary_findings;
+            suggested_auth = auth;
+            suggested_driver = driver;
             if !secret_findings.is_empty() {
                 role = AssetRole::Generator;
                 form = AssetForm::Connector;
@@ -593,19 +782,18 @@ fn build_probe_report(
             form = AssetForm::Blueprint;
             modality = Modality::Doc;
             category = Category::Visuals;
-            let text = String::from_utf8_lossy(bytes);
-            let first_line = text
-                .lines()
-                .map(|l| l.trim().trim_start_matches('#').trim())
-                .find(|l| !l.is_empty());
-            if let Some(headline) = first_line {
-                summary = headline.chars().take(80).collect();
+            if let Some(spec) = &primary_code_spec {
+                secret_findings.splice(0..0, extract_findings(spec));
+            }
+            if let Some(headline) = read_doc_headline(&primary_staged) {
+                summary = headline;
             }
         }
     }
 
     let meta = SessionMeta {
         file_name: file_name.clone(),
+        companion_files: companion_files.clone(),
         kind,
         suggested_auth: suggested_auth.clone(),
         suggested_driver,
@@ -615,6 +803,7 @@ fn build_probe_report(
         serde_json::to_vec(&meta).map_err(anyhow::Error::from)?,
     )
     .map_err(anyhow::Error::from)?;
+    guard.disarm();
 
     let preview_url = preview_path
         .is_file()
@@ -623,7 +812,8 @@ fn build_probe_report(
     Ok(OnboardProbeReport {
         session_id,
         file_name,
-        size_bytes: bytes.len() as u64,
+        companion_files,
+        size_bytes: total_bytes,
         kind,
         suggested_id,
         suggested_name,
@@ -647,15 +837,22 @@ fn build_probe_report(
 }
 
 async fn probe(State(state): State<AppState>, form: Multipart) -> HttpResult<impl IntoResponse> {
-    let (file_name, bytes) = read_uploaded_file(form).await?;
+    let files = read_uploaded_files(form).await?;
     let session_id = new_session_id()?;
     let home = state.home().to_owned();
-    let report = tokio::task::spawn_blocking(move || {
-        build_probe_report(&home, session_id, file_name, &bytes)
-    })
-    .await
-    .map_err(anyhow::Error::from)??;
+    let report = tokio::task::spawn_blocking(move || build_probe_report(&home, session_id, &files))
+        .await
+        .map_err(anyhow::Error::from)??;
     Ok(Json(report))
+}
+
+async fn abort_session(
+    State(state): State<AppState>,
+    AxumPath(session): AxumPath<String>,
+) -> HttpResult<StatusCode> {
+    let root = session_dir(state.home(), &session)?;
+    let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(root)).await;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 async fn preview(
@@ -702,20 +899,24 @@ async fn reorient(
         if meta.kind != OnboardKind::Model3d {
             return Err(HttpError::bad("仅 3D 模型支持四视图轴向重绘"));
         }
+        let mesh_cache = root.join("stage").join("mesh_cache.json");
+        if !mesh_cache.is_file() {
+            return Err(HttpError::bad("3D 网格缓存缺失，请重新拖入模型"));
+        }
         let probes = ensure_probe_scripts(&home).map_err(anyhow::Error::from)?;
-        let raw_file = root.join("raw").join(&meta.file_name);
         let out_png = root.join("stage").join("previews").join("preview.png");
         let quarters = req.yaw_quarters.to_string();
         let val = run_python_script(
             &probes.join("reorient_3d.py"),
             &[
                 probes.join("probe_3d_blender.py").as_os_str(),
-                raw_file.as_os_str(),
+                mesh_cache.as_os_str(),
                 out_png.as_os_str(),
                 OsStr::new(&req.up_axis),
                 OsStr::new(&req.forward_axis),
                 OsStr::new(&quarters),
             ],
+            None,
         )
         .map_err(|e| HttpError::bad(&e))?;
         let sp: SpatialProfile = serde_json::from_value(val).map_err(anyhow::Error::from)?;
@@ -726,9 +927,10 @@ async fn reorient(
     Ok(Json(profile))
 }
 
-fn build_guide(req: &OnboardCommitRequest, meta: &SessionMeta, raw_path: &Path) -> String {
+fn build_guide(req: &OnboardCommitRequest, meta: &SessionMeta, primary_staged: &Path) -> String {
     if meta.kind == OnboardKind::Doc
-        && let Ok(text) = fs::read_to_string(raw_path)
+        && meta.companion_files.is_empty()
+        && let Ok(text) = fs::read_to_string(primary_staged)
         && !text.trim().is_empty()
     {
         return text;
@@ -764,86 +966,179 @@ fn build_guide(req: &OnboardCommitRequest, meta: &SessionMeta, raw_path: &Path) 
     lines.join("\n")
 }
 
+fn desired_connector_auth(meta: &SessionMeta, req: &OnboardCommitRequest) -> Option<Auth> {
+    if req.form != AssetForm::Connector {
+        return None;
+    }
+    let provider = req
+        .provider
+        .as_deref()
+        .map(str::trim)
+        .filter(|s| !s.is_empty())
+        .map(str::to_ascii_lowercase)
+        .or_else(|| meta.suggested_auth.as_ref().map(|a| a.provider.clone()));
+    if let Some(custom_map) = req.env_field_map.as_ref().filter(|m| !m.is_empty()) {
+        return Some(Auth {
+            provider: provider.unwrap_or_else(|| "external-api".to_owned()),
+            env_map: custom_map.clone(),
+        });
+    }
+    let base = meta.suggested_auth.as_ref()?;
+    Some(Auth {
+        provider: provider.unwrap_or_else(|| base.provider.clone()),
+        env_map: base.env_map.clone(),
+    })
+}
+
+/// 优先无损复用同名凭据服务（保留其原有字段、握手配置与已验证状态）；字段冲突时拒绝隐式覆盖。
+fn reconcile_provider(vault: &Vault, auth: &Auth, req: &OnboardCommitRequest) -> HttpResult<()> {
+    let needed: Vec<String> = auth.env_map.keys().cloned().collect();
+    if needed.is_empty() {
+        return Ok(());
+    }
+    let existing = vault
+        .providers()
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .find(|(d, _)| d.provider == auth.provider);
+
+    let Some((prev, _)) = existing else {
+        let display = req
+            .provider_display_name
+            .clone()
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or_else(|| format!("{} 服务密钥", auth.provider));
+        vault
+            .define(&CredentialDefinition {
+                provider: auth.provider.clone(),
+                display_name: display,
+                fields: needed,
+                handshake: None,
+            })
+            .map_err(anyhow::Error::from)?;
+        return Ok(());
+    };
+
+    let all_covered = needed.iter().all(|f| prev.fields.contains(f));
+    if all_covered {
+        return Ok(());
+    }
+    if !req.overwrite_provider {
+        return Err(HttpError(
+            StatusCode::CONFLICT,
+            format!(
+                "凭据服务「{}」已存在（现有字段：{}），与当前脚本所需字段（{}）冲突；请选择复用现有字段、改用新服务 ID 或确认覆盖原服务配置",
+                auth.provider,
+                prev.fields.join(", "),
+                needed.join(", ")
+            ),
+        ));
+    }
+    let mut merged = prev.fields;
+    for f in needed {
+        if !merged.contains(&f) {
+            merged.push(f);
+        }
+    }
+    let handshake = prev.handshake.filter(|h| merged.contains(&h.field));
+    let display = req
+        .provider_display_name
+        .clone()
+        .filter(|s| !s.trim().is_empty())
+        .unwrap_or(prev.display_name);
+    vault
+        .define(&CredentialDefinition {
+            provider: auth.provider.clone(),
+            display_name: display,
+            fields: merged,
+            handshake,
+        })
+        .map_err(anyhow::Error::from)?;
+    Ok(())
+}
+
 fn stage_payload_files(
-    home: &Path,
     meta: &SessionMeta,
     req: &OnboardCommitRequest,
-    raw_file: &Path,
+    payload_dir: &Path,
     pkg_dir: &Path,
 ) -> HttpResult<(Vec<AssetFile>, Option<Auth>, Option<Execution>)> {
-    let files_dir = pkg_dir.join("files");
-    fs::create_dir_all(&files_dir).map_err(anyhow::Error::from)?;
-    let ext = Path::new(&meta.file_name)
-        .extension()
-        .and_then(|e| e.to_str())
-        .unwrap_or("");
+    let ext = file_ext_lower(&meta.file_name);
     if meta.kind == OnboardKind::Doc
         && req.form == AssetForm::Blueprint
-        && ext.eq_ignore_ascii_case("md")
+        && meta.companion_files.is_empty()
+        && ext == "md"
     {
         return Ok((Vec::new(), None, None));
     }
 
-    let dest = files_dir.join(&meta.file_name);
-    let mut auth = None;
-    let mut execution = None;
-    let provider_override = req
-        .provider
-        .as_deref()
-        .map(str::trim)
-        .filter(|s| !s.is_empty());
-
-    if meta.kind == OnboardKind::Code && (req.strip_secrets || meta.suggested_auth.is_some()) {
-        let probes = ensure_probe_scripts(home).map_err(anyhow::Error::from)?;
-        let mut args: Vec<&OsStr> = vec![
-            raw_file.as_os_str(),
-            OsStr::new("--strip-to"),
-            dest.as_os_str(),
-        ];
-        if let Some(p) = provider_override {
-            args.push(OsStr::new("--provider"));
-            args.push(OsStr::new(p));
-        }
-        let stripped = run_python_script(&probes.join("inspect_code_ast.py"), &args)
-            .map_err(|e| HttpError::bad(&e))?;
-        if let Some(sa) = stripped.get("suggested_auth").filter(|v| !v.is_null()) {
-            let provider = sa
-                .get("provider")
-                .and_then(Value::as_str)
-                .unwrap_or("external-api")
-                .to_owned();
-            let env_map: BTreeMap<String, String> = sa
-                .get("env_map")
-                .cloned()
-                .and_then(|v| serde_json::from_value(v).ok())
-                .unwrap_or_default();
-            auth = Some(Auth { provider, env_map });
-        }
-        if req.form == AssetForm::Connector {
-            execution = Some(Execution {
-                driver: meta.suggested_driver.unwrap_or(Driver::UvScript),
-                entry: SafeRelPath::try_from(format!("files/{}", meta.file_name))
-                    .map_err(anyhow::Error::from)?,
-                timeout_sec: Some(120),
-            });
-        }
+    let execution = if req.form == AssetForm::Connector {
+        let driver = meta
+            .suggested_driver
+            .or_else(|| fallback_driver(&ext))
+            .ok_or_else(|| {
+                HttpError::bad("连接器（connector）形态需要 Python 或 JS/TS 脚本作为可执行入口")
+            })?;
+        Some(Execution {
+            driver,
+            entry: SafeRelPath::try_from(format!("files/{}", meta.file_name))
+                .map_err(anyhow::Error::from)?,
+            timeout_sec: Some(120),
+        })
     } else {
-        fs::copy(raw_file, &dest).map_err(anyhow::Error::from)?;
+        None
+    };
+
+    let files_dir = pkg_dir.join("files");
+    fs::create_dir_all(&files_dir).map_err(anyhow::Error::from)?;
+    let mut all_names = Vec::with_capacity(1 + meta.companion_files.len());
+    all_names.push(meta.file_name.as_str());
+    for comp in &meta.companion_files {
+        all_names.push(comp.as_str());
     }
 
-    let mut hasher = blake3::Hasher::new();
-    let mut reader = fs::File::open(&dest).map_err(anyhow::Error::from)?;
-    io::copy(&mut reader, &mut hasher).map_err(anyhow::Error::from)?;
-    let rel =
-        SafeRelPath::try_from(format!("files/{}", meta.file_name)).map_err(anyhow::Error::from)?;
-    Ok((
-        vec![AssetFile {
-            path: rel,
+    let mut manifest_files = Vec::with_capacity(all_names.len());
+    for name in all_names {
+        let src = payload_dir.join(name);
+        let dst = files_dir.join(name);
+        fs::copy(&src, &dst).map_err(anyhow::Error::from)?;
+        let mut hasher = blake3::Hasher::new();
+        let mut reader = fs::File::open(&dst).map_err(anyhow::Error::from)?;
+        io::copy(&mut reader, &mut hasher).map_err(anyhow::Error::from)?;
+        manifest_files.push(AssetFile {
+            path: SafeRelPath::try_from(format!("files/{name}")).map_err(anyhow::Error::from)?,
             blake3: hasher.finalize().to_hex().to_string(),
-        }],
-        auth,
-        execution,
-    ))
+        });
+    }
+
+    let auth = desired_connector_auth(meta, req);
+    Ok((manifest_files, auth, execution))
+}
+
+fn verify_provider_no_conflict(vault: &Vault, auth_cfg: &Auth) -> HttpResult<()> {
+    let needed: Vec<&String> = auth_cfg.env_map.keys().collect();
+    if let Some((prev, _)) = vault
+        .providers()
+        .map_err(anyhow::Error::from)?
+        .into_iter()
+        .find(|(d, _)| d.provider == auth_cfg.provider)
+        && needed.iter().any(|f| !prev.fields.contains(f))
+    {
+        return Err(HttpError(
+            StatusCode::CONFLICT,
+            format!(
+                "凭据服务「{}」已存在（现有字段：{}），与当前脚本所需字段（{}）冲突；请选择复用现有字段、改用新服务 ID 或确认覆盖原服务配置",
+                auth_cfg.provider,
+                prev.fields.join(", "),
+                needed
+                    .iter()
+                    .map(|s| s.as_str())
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ),
+        ));
+    }
+    Ok(())
 }
 
 async fn commit(
@@ -853,106 +1148,87 @@ async fn commit(
 ) -> HttpResult<impl IntoResponse> {
     let root = session_dir(state.home(), &session)?;
     let session_root = root.clone();
-    let home = state.home().to_owned();
     let vault_state = state.clone();
-    let pkg_dir = tokio::task::spawn_blocking(move || -> HttpResult<PathBuf> {
-        let meta_bytes = fs::read(root.join("session.json"))
-            .map_err(|_| HttpError(StatusCode::NOT_FOUND, "导入会话不存在或已过期".into()))?;
-        let meta: SessionMeta = serde_json::from_slice(&meta_bytes).map_err(anyhow::Error::from)?;
-        let raw_file = root.join("raw").join(&meta.file_name);
-        let pkg = root.join("pkg");
-        if pkg.exists() {
-            fs::remove_dir_all(&pkg).map_err(anyhow::Error::from)?;
-        }
-        let previews_dir = pkg.join("previews");
-        fs::create_dir_all(&previews_dir).map_err(anyhow::Error::from)?;
-        let staged_preview = root.join("stage").join("previews").join("preview.png");
-        if staged_preview.is_file() {
-            let target_name = match (meta.kind, req.modality) {
-                (OnboardKind::Model3d, _) => "axis_sheet.png",
-                (_, Modality::Audio) => "waveform.png",
-                _ => "preview.png",
-            };
-            fs::copy(&staged_preview, previews_dir.join(target_name))
-                .map_err(anyhow::Error::from)?;
-        }
-
-        let (files, auth, execution) = stage_payload_files(&home, &meta, &req, &raw_file, &pkg)?;
-        if let Some(auth_cfg) = &auth {
-            let existing = vault_state
-                .inner
-                .vault
-                .providers()
-                .map_err(anyhow::Error::from)?;
-            if !existing
-                .iter()
-                .any(|(d, _)| d.provider == auth_cfg.provider)
-            {
-                let fields: Vec<String> = auth_cfg.env_map.keys().cloned().collect();
-                if !fields.is_empty() {
-                    let display = req
-                        .provider_display_name
-                        .clone()
-                        .filter(|s| !s.trim().is_empty())
-                        .unwrap_or_else(|| format!("{} 服务密钥", auth_cfg.provider));
-                    vault_state
-                        .inner
-                        .vault
-                        .define(&CredentialDefinition {
-                            provider: auth_cfg.provider.clone(),
-                            display_name: display,
-                            fields,
-                            handshake: None,
-                        })
-                        .map_err(anyhow::Error::from)?;
-                }
+    let (pkg_dir, pending_auth, req_snapshot) = tokio::task::spawn_blocking(
+        move || -> HttpResult<(PathBuf, Option<Auth>, OnboardCommitRequest)> {
+            let meta_bytes = fs::read(root.join("session.json"))
+                .map_err(|_| HttpError(StatusCode::NOT_FOUND, "导入会话不存在或已过期".into()))?;
+            let meta: SessionMeta =
+                serde_json::from_slice(&meta_bytes).map_err(anyhow::Error::from)?;
+            let payload_dir = root.join("payload");
+            let primary_staged = payload_dir.join(&meta.file_name);
+            let pkg = root.join("pkg");
+            if pkg.exists() {
+                fs::remove_dir_all(&pkg).map_err(anyhow::Error::from)?;
             }
-        }
+            let previews_dir = pkg.join("previews");
+            fs::create_dir_all(&previews_dir).map_err(anyhow::Error::from)?;
+            let staged_preview = root.join("stage").join("previews").join("preview.png");
+            if staged_preview.is_file() {
+                let target_name = match (meta.kind, req.modality) {
+                    (OnboardKind::Model3d, _) => "axis_sheet.png",
+                    (_, Modality::Audio) => "waveform.png",
+                    _ => "preview.png",
+                };
+                fs::copy(&staged_preview, previews_dir.join(target_name))
+                    .map_err(anyhow::Error::from)?;
+            }
 
-        let guide = build_guide(&req, &meta, &raw_file);
-        fs::write(pkg.join("AGENT_GUIDE.md"), guide).map_err(anyhow::Error::from)?;
+            let (files, auth, execution) = stage_payload_files(&meta, &req, &payload_dir, &pkg)?;
+            if let Some(auth_cfg) = &auth
+                && !req.overwrite_provider
+            {
+                verify_provider_no_conflict(&vault_state.inner.vault, auth_cfg)?;
+            }
 
-        let manifest = AssetManifest {
-            schema: Some("https://zornu.local/schemas/asset.schema.json".to_owned()),
-            id: req.id,
-            version: req.version,
-            name: req.name,
-            role: req.role,
-            form: req.form,
-            modality: req.modality,
-            category: req.category,
-            tags: req.tags,
-            summary: req.summary,
-            parent_uid: None,
-            spatial_profile: req.spatial_profile,
-            requirements: None,
-            auth: if req.form == AssetForm::Connector {
-                auth
-            } else {
-                None
-            },
-            params: None,
-            execution: if req.form == AssetForm::Connector {
-                execution
-            } else {
-                None
-            },
-            files,
-        };
-        let mut manifest_file =
-            fs::File::create(pkg.join("asset.json")).map_err(anyhow::Error::from)?;
-        serde_json::to_writer_pretty(&mut manifest_file, &manifest).map_err(anyhow::Error::from)?;
-        manifest_file
-            .write_all(b"\n")
-            .map_err(anyhow::Error::from)?;
-        Ok(pkg)
-    })
+            let guide = build_guide(&req, &meta, &primary_staged);
+            fs::write(pkg.join("AGENT_GUIDE.md"), guide).map_err(anyhow::Error::from)?;
+
+            let manifest = AssetManifest {
+                schema: Some("https://zornu.local/schemas/asset.schema.json".to_owned()),
+                id: req.id.clone(),
+                version: req.version.clone(),
+                name: req.name.clone(),
+                role: req.role,
+                form: req.form,
+                modality: req.modality,
+                category: req.category,
+                tags: req.tags.clone(),
+                summary: req.summary.clone(),
+                parent_uid: None,
+                spatial_profile: req.spatial_profile.clone(),
+                requirements: None,
+                auth: auth.clone(),
+                params: None,
+                execution,
+                files,
+            };
+            let mut manifest_file =
+                fs::File::create(pkg.join("asset.json")).map_err(anyhow::Error::from)?;
+            serde_json::to_writer_pretty(&mut manifest_file, &manifest)
+                .map_err(anyhow::Error::from)?;
+            manifest_file
+                .write_all(b"\n")
+                .map_err(anyhow::Error::from)?;
+            Ok((pkg, auth, req))
+        },
+    )
     .await
     .map_err(anyhow::Error::from)??;
 
     let receipt: PackageReceipt = state
         .with_store(move |store| store.register(&pkg_dir))
         .await?;
+
+    if let Some(auth_cfg) = pending_auth {
+        let vault_after = state.clone();
+        tokio::task::spawn_blocking(move || {
+            reconcile_provider(&vault_after.inner.vault, &auth_cfg, &req_snapshot)
+        })
+        .await
+        .map_err(anyhow::Error::from)??;
+    }
+
     let _ = tokio::task::spawn_blocking(move || fs::remove_dir_all(session_root)).await;
     Ok((StatusCode::CREATED, Json(receipt)))
 }
