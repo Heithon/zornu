@@ -1,8 +1,13 @@
+use std::collections::BTreeMap;
+
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use ts_rs::TS;
 
-use crate::{AssetUid, CheckpointId, DeliverableItem, ProjectEntry};
+use crate::{
+    AssetForm, AssetRole, AssetUid, Auth, Category, CheckpointId, ControlledTag, DeliverableItem,
+    Driver, Modality, ProjectEntry, SpatialProfile,
+};
 
 /// 从本机选择一份自包含分享归档导入资产库。
 #[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
@@ -46,4 +51,134 @@ pub struct FeedbackQuery {
 #[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
 pub struct CredentialPromptEvent {
     pub url: String,
+}
+
+/// 经工作台人工确认后启动项目入口，核对确认时的工作目录与入口快照防篡改。
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct LaunchEntryRequest {
+    pub workspace_dir: String,
+    pub entry: ProjectEntry,
+}
+
+/// 资产库总量、当前检索命中数及各维度选项计数（由 SQLite 聚合，不受分页上限截断）。
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AssetStats {
+    pub total: u32,
+    pub matched: u32,
+    pub by_role: BTreeMap<AssetRole, u32>,
+    pub facets: BTreeMap<String, u32>,
+}
+
+/// 项目内媒体文件的真实帧率、时长与像素尺寸探测结果。
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
+pub struct MediaProbe {
+    #[ts(optional = nullable)]
+    pub fps: Option<f64>,
+    #[ts(optional = nullable)]
+    pub duration_sec: Option<f64>,
+    #[ts(optional = nullable)]
+    pub width: Option<u32>,
+    #[ts(optional = nullable)]
+    pub height: Option<u32>,
+}
+
+/// 原始文件拖放封装时检测到的主类别。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "lowercase")]
+pub enum OnboardKind {
+    #[serde(rename = "3d")]
+    Model3d,
+    Media,
+    Code,
+    Doc,
+}
+
+/// 源码静态扫描发现的脱敏凭据位置与环境变量替换预览（严禁包含密钥明文）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct SecretFinding {
+    pub file: String,
+    pub line: u32,
+    pub variable: String,
+    pub field_name: String,
+    pub suggested_env: String,
+    pub replacement: String,
+    pub redacted_preview: String,
+}
+
+/// 同义标签归并记录（alias -> 标准受控词条）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct TagMerge {
+    pub alias: String,
+    pub canonical: ControlledTag,
+}
+
+/// 原始单文件探针分析与受控标签建议报告。
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+pub struct OnboardProbeReport {
+    pub session_id: String,
+    pub file_name: String,
+    #[ts(type = "number")]
+    pub size_bytes: u64,
+    pub kind: OnboardKind,
+    pub suggested_id: String,
+    pub suggested_name: String,
+    pub role: AssetRole,
+    pub form: AssetForm,
+    pub modality: Modality,
+    pub category: Category,
+    pub summary: String,
+    pub tags: Vec<ControlledTag>,
+    pub merged_tags: Vec<TagMerge>,
+    pub tag_aliases: BTreeMap<String, ControlledTag>,
+    #[ts(optional = nullable)]
+    pub preview_url: Option<String>,
+    #[ts(optional = nullable)]
+    pub spatial_profile: Option<SpatialProfile>,
+    #[ts(optional = nullable)]
+    pub vertex_count: Option<u32>,
+    #[ts(optional = nullable)]
+    pub triangle_count: Option<u32>,
+    #[ts(optional = nullable)]
+    pub bone_count: Option<u32>,
+    pub secret_findings: Vec<SecretFinding>,
+    #[ts(optional = nullable)]
+    pub suggested_auth: Option<Auth>,
+    #[ts(optional = nullable)]
+    pub suggested_driver: Option<Driver>,
+}
+
+/// 3D 原始模型在导入确认阶段调整朝向并重绘四视图标尺图。
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct OnboardReorientRequest {
+    pub up_axis: String,
+    pub forward_axis: String,
+    #[serde(default)]
+    #[ts(as = "Option<_>", optional)]
+    pub yaw_quarters: u8,
+}
+
+/// 确认原始资产规格、标签与密钥剥离后组装自包含包并注册入库。
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct OnboardCommitRequest {
+    pub id: String,
+    pub version: String,
+    pub name: String,
+    pub role: AssetRole,
+    pub form: AssetForm,
+    pub modality: Modality,
+    pub category: Category,
+    pub tags: Vec<ControlledTag>,
+    pub summary: String,
+    #[ts(optional = nullable)]
+    pub spatial_profile: Option<SpatialProfile>,
+    #[ts(optional = nullable)]
+    pub provider: Option<String>,
+    #[ts(optional = nullable)]
+    pub provider_display_name: Option<String>,
+    #[serde(default)]
+    #[ts(as = "Option<_>", optional)]
+    pub strip_secrets: bool,
 }

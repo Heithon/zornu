@@ -10,7 +10,9 @@ use crate::{
     boundary::{RESERVED_ID, SAFE_ID, VERSION, asset_version, safe_id},
 };
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(
+    Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize, JsonSchema, TS,
+)]
 #[serde(rename_all = "lowercase")]
 pub enum AssetRole {
     Material,
@@ -21,7 +23,7 @@ pub enum AssetRole {
     Tool,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum AssetForm {
     Solid,
@@ -31,7 +33,7 @@ pub enum AssetForm {
     Connector,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "lowercase")]
 pub enum Modality {
     #[serde(rename = "3d")]
@@ -44,7 +46,7 @@ pub enum Modality {
     Doc,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub enum Category {
     #[serde(rename = "角色与物体")]
     Characters,
@@ -87,21 +89,21 @@ pub struct Requirements {
     pub env_os: Vec<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct Auth {
     pub provider: String,
     #[serde(default)]
     pub env_map: BTreeMap<String, String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(untagged)]
 pub enum HostSlot {
     Node(String),
     Nodes(Vec<String>),
 }
 
-#[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct SpatialProfile {
     pub unit_scale: f64,
     pub up_axis: String,
@@ -126,7 +128,7 @@ pub struct Parameter {
     pub unit: Option<String>,
 }
 
-#[derive(Debug, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(rename_all = "snake_case")]
 pub enum Driver {
     UvScript,

@@ -10,32 +10,40 @@ use axum::{
     routing::{delete, get, post},
 };
 use serde_json::Value;
+use zornu_core::db;
 use zornu_types::{
     AssetUid, CheckpointId, CheckpointRequest, FeedbackAnchor, FeedbackQuery, InspectRequest,
-    ProjectIndexRequest, RegisterRequest, SafeRelPath, SearchRequest, StageAssetRequest,
-    TagsRequest, ToolCall,
+    LaunchEntryRequest, ProjectIndexRequest, RegisterRequest, SafeRelPath, SearchRequest,
+    StageAssetRequest, TagsRequest, ToolCall,
 };
 
 use crate::{
     AppState,
     error::{HttpError, HttpResult},
     events::require_ui,
-    mcp, media,
+    mcp, media, onboard,
 };
 
 pub(crate) fn router() -> Router<AppState> {
     let controls = Router::new()
         .route("/api/projects/{id}/entries/{entry_id}/launch", post(launch))
         .route("/api/projects/{id}/entries/{entry_id}/stop", post(stop))
+        .route("/api/update/check", post(check_update))
         .route("/api/update/apply", post(apply_update))
+        .route(
+            "/api/assets/import-upload",
+            post(import_archive_upload).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
+        )
         .route_layer(middleware::from_fn(require_ui));
     Router::new()
         .route("/api/assets", get(list_assets).post(register))
         .route("/api/assets/search", post(search))
+        .route("/api/assets/stats", post(asset_stats))
         .route("/api/assets/import", post(import_archive))
         .route("/api/assets/{uid}", get(inspect))
         .route("/api/assets/{uid}/guide", get(guide))
         .route("/api/assets/{uid}/archive", get(export_archive))
+        .route("/api/assets/{uid}/preview", get(asset_preview))
         .route("/api/assets/{uid}/files/{*rel}", get(asset_file))
         .route("/api/tags", get(tags))
         .route("/api/projects", get(projects).post(index))
@@ -55,7 +63,9 @@ pub(crate) fn router() -> Router<AppState> {
                 .layer(DefaultBodyLimit::max(40 * 1024 * 1024)),
         )
         .route("/api/projects/{id}/files/{*rel}", get(file))
+        .route("/api/projects/{id}/media-probe/{*rel}", get(media_probe))
         .route("/api/update", get(update))
+        .merge(onboard::router())
         .merge(controls)
 }
 
@@ -75,6 +85,21 @@ async fn search(
     Json(q): Json<SearchRequest>,
 ) -> HttpResult<Json<Value>> {
     execute(&state, ToolCall::Search(q)).await
+}
+
+async fn asset_stats(
+    State(state): State<AppState>,
+    Json(q): Json<SearchRequest>,
+) -> HttpResult<Json<Value>> {
+    Ok(Json(
+        mcp::with_db(&state, move |home| {
+            Ok(serde_json::to_value(db::stats(
+                &db::open_in(home)?,
+                &mcp::search_query(q),
+            )?)?)
+        })
+        .await?,
+    ))
 }
 
 async fn register(
@@ -125,6 +150,41 @@ async fn import_archive(
             .with_store(move |s| s.import_archive(FsPath::new(&q.archive_path), &available))
             .await?,
     ))
+}
+
+async fn import_archive_upload(
+    State(state): State<AppState>,
+    mut form: Multipart,
+) -> HttpResult<impl IntoResponse> {
+    let mut uploaded = None;
+    while let Some(field) = form
+        .next_field()
+        .await
+        .map_err(|e| HttpError(e.status(), e.body_text()))?
+    {
+        if field.name() == Some("file") {
+            let bytes = field
+                .bytes()
+                .await
+                .map_err(|e| HttpError(e.status(), e.body_text()))?;
+            uploaded = Some(bytes);
+            break;
+        }
+    }
+    let bytes = uploaded.ok_or_else(|| HttpError::bad("缺少分享包文件字段 file"))?;
+    let available = tokio::task::spawn_blocking(zornu_worker::runtime::probe)
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(anyhow::Error::from)?;
+    let report = state
+        .with_store(move |s| {
+            let dir = tempfile::tempdir()?;
+            let zip_path = dir.path().join("upload.zornu.zip");
+            std::fs::write(&zip_path, &bytes)?;
+            s.import_archive(&zip_path, &available)
+        })
+        .await?;
+    Ok(Json(report))
 }
 
 async fn inspect(
@@ -270,6 +330,7 @@ struct Upload {
     item: Option<String>,
     anchor: Option<FeedbackAnchor>,
     note: Option<String>,
+    expected_seq: Option<u32>,
     raw: Option<Bytes>,
     marked: Option<Bytes>,
 }
@@ -298,6 +359,15 @@ impl Upload {
                     )
                 }
                 "note" if fields.note.is_none() => fields.note = Some(text()?.to_owned()),
+                "expected_seq" if fields.expected_seq.is_none() => {
+                    let parsed = text()?
+                        .trim()
+                        .parse::<u32>()
+                        .ok()
+                        .filter(|&n| n >= 1)
+                        .ok_or_else(|| HttpError::bad("批注序号无效"))?;
+                    fields.expected_seq = Some(parsed);
+                }
                 "raw.png" if fields.raw.is_none() => fields.raw = Some(data),
                 "marked.png" if fields.marked.is_none() => fields.marked = Some(data),
                 _ => return Err(HttpError::bad("未知或重复的批注字段")),
@@ -318,6 +388,7 @@ async fn feedback(
         .anchor
         .ok_or_else(|| HttpError::bad("缺少 anchor_json"))?;
     let note = upload.note.ok_or_else(|| HttpError::bad("缺少 note"))?;
+    let expected_seq = upload.expected_seq;
     let images = match (upload.raw, upload.marked) {
         (Some(raw), Some(marked)) => Some((raw, marked)),
         (None, None) => None,
@@ -325,16 +396,17 @@ async fn feedback(
     };
     let result = state
         .with_store(move |s| {
-            s.add_feedback(
-                &id,
-                &cp,
-                &item,
-                &anchor,
-                &note,
-                images
+            s.add_feedback(zornu_core::feedback::NewFeedback {
+                project: &id,
+                checkpoint: &cp,
+                item_id: &item,
+                anchor: &anchor,
+                note: &note,
+                images: images
                     .as_ref()
                     .map(|(raw, marked)| (raw.as_ref(), marked.as_ref())),
-            )
+                expected_seq,
+            })
         })
         .await?;
     Ok((StatusCode::CREATED, Json(result)))
@@ -349,6 +421,43 @@ async fn file(
         .with_store(move |s| Ok(s.project_by_id(&id)?.workspace_dir))
         .await?;
     Ok(media::response(root, rel, &headers).await)
+}
+
+async fn media_probe(
+    State(state): State<AppState>,
+    Path((id, rel)): Path<(String, SafeRelPath)>,
+) -> HttpResult<Response> {
+    let root = state
+        .with_store(move |s| Ok(s.project_by_id(&id)?.workspace_dir))
+        .await?;
+    let probed =
+        tokio::task::spawn_blocking(move || media::probe_video_meta(FsPath::new(&root), &rel))
+            .await
+            .map_err(anyhow::Error::from)?;
+    match probed {
+        Ok(meta) => Ok(Json(meta).into_response()),
+        Err(err) => Ok(media::io_response(&err)),
+    }
+}
+
+/// 资产包 `previews/` 内的首选缩略图，供资产库网格与列表卡片按真实封面区分资产。
+async fn asset_preview(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+    headers: HeaderMap,
+) -> HttpResult<Response> {
+    let root = state
+        .with_store(move |s| Ok(s.asset_directory(&uid)?.to_string_lossy().into_owned()))
+        .await?;
+    let root_for_scan = root.clone();
+    let rel =
+        tokio::task::spawn_blocking(move || media::primary_preview(FsPath::new(&root_for_scan)))
+            .await
+            .map_err(anyhow::Error::from)?;
+    match rel {
+        Ok(rel) => Ok(media::response(root, rel, &headers).await),
+        Err(err) => Ok(media::io_response(&err)),
+    }
 }
 
 /// 资产包内的预览图与载荷只读流，与项目媒体共用目录围栏与 Range 处理。
@@ -366,6 +475,7 @@ async fn asset_file(
 async fn launch(
     State(state): State<AppState>,
     Path((id, entry_id)): Path<(String, String)>,
+    Json(req): Json<LaunchEntryRequest>,
 ) -> HttpResult<impl IntoResponse> {
     let project = state.with_store(move |s| s.project_by_id(&id)).await?;
     let entry = project
@@ -377,6 +487,12 @@ async fn launch(
             | zornu_types::ProjectEntry::Command { id, .. } => id == &entry_id,
         })
         .ok_or_else(|| HttpError(StatusCode::NOT_FOUND, "项目没有此入口".into()))?;
+    if project.workspace_dir != req.workspace_dir || entry != req.entry {
+        return Err(HttpError(
+            StatusCode::CONFLICT,
+            "项目入口已变更，请刷新确认最新命令后再运行".into(),
+        ));
+    }
     let receipt = tokio::task::spawn_blocking(move || {
         state.inner.launcher.launch(
             &project.manifest.project_id,
@@ -401,7 +517,20 @@ async fn stop(
     Ok(Json(receipt))
 }
 
+/// 侧栏打开时调用的自动检查：严格遵守 config.toml 中的 check_updates = false。
 async fn update(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .inner
+            .updater
+            .check(true)
+            .await
+            .map_err(anyhow::Error::from)?,
+    ))
+}
+
+/// 用户在 Spotlight 显式点击「检查版本更新」时触发的手动检查。
+async fn check_update(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
     Ok(Json(
         state
             .inner

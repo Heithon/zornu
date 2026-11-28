@@ -80,6 +80,8 @@ files: Array<AssetFile>, };
 
 export type AssetRole = "material" | "template" | "skill" | "generator" | "controller" | "tool";
 
+export type AssetStats = { total: number, matched: number, by_role: { [key in AssetRole]?: number }, facets: { [key in string]?: number }, };
+
 export type AssetSummary = { id: string, version: string, name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, tags: Array<ControlledTag>, summary: string, project_count: number, };
 
 export type AssetUid = `${string}@${string}`;
@@ -154,11 +156,23 @@ export type InspectRequest = { uid: AssetUid, level?: InspectLevel | null, };
 
 export type JsonValue = number | string | boolean | Array<JsonValue> | { [key in string]?: JsonValue } | null;
 
+export type LaunchEntryRequest = { workspace_dir: string, entry: ProjectEntry, };
+
 export type MatchMode = "all" | "any";
+
+export type MediaProbe = { fps?: number | null, duration_sec?: number | null, width?: number | null, height?: number | null, };
 
 export type Modality = "3d" | "2d" | "audio" | "video" | "code" | "doc";
 
 export type NormalizedCoord = number;
+
+export type OnboardCommitRequest = { id: string, version: string, name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, tags: Array<ControlledTag>, summary: string, spatial_profile?: SpatialProfile | null, provider?: string | null, provider_display_name?: string | null, strip_secrets?: boolean, };
+
+export type OnboardKind = "3d" | "media" | "code" | "doc";
+
+export type OnboardProbeReport = { session_id: string, file_name: string, size_bytes: number, kind: OnboardKind, suggested_id: string, suggested_name: string, role: AssetRole, form: AssetForm, modality: Modality, category: Category, summary: string, tags: Array<ControlledTag>, merged_tags: Array<TagMerge>, tag_aliases: { [key in string]?: ControlledTag }, preview_url?: string | null, spatial_profile?: SpatialProfile | null, vertex_count?: number | null, triangle_count?: number | null, bone_count?: number | null, secret_findings: Array<SecretFinding>, suggested_auth?: Auth | null, suggested_driver?: Driver | null, };
+
+export type OnboardReorientRequest = { up_axis: string, forward_axis: string, yaw_quarters?: number, };
 
 export type PackageBundle = { root: AssetUid, packages: Array<PackageReceipt>, };
 
@@ -230,6 +244,8 @@ export type SafeRelPath = string;
 
 export type SearchRequest = { query?: string | null, role?: AssetRole | null, form?: AssetForm | null, modality?: Modality | null, category?: Category | null, tags?: Array<ControlledTag> | null, filters?: Array<AssetFilter> | null, match_mode?: MatchMode | null, limit?: number | null, offset?: number | null, };
 
+export type SecretFinding = { file: string, line: number, variable: string, field_name: string, suggested_env: string, replacement: string, redacted_preview: string, };
+
 export type Selection<T> = { "is": T } | { "any": Array<T> } | { "all": Array<T> } | { "exclude": Array<T> };
 
 export type Shape2d = { "tool": "pin", x: NormalizedCoord, y: NormalizedCoord, } | { "tool": "rect", x: NormalizedCoord, y: NormalizedCoord, w: NormalizedCoord, h: NormalizedCoord, } | { "tool": "arrow", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, } | { "tool": "pen", points: Array<[NormalizedCoord, NormalizedCoord]>, } | { "tool": "eyedropper", x: NormalizedCoord, y: NormalizedCoord, hex: HexColor, luminance_pct: number, } | { "tool": "ruler", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, pixel_len: number, frame_ratio_pct: number, };
@@ -239,6 +255,8 @@ export type SpatialProfile = { unit_scale: number, up_axis: string, forward_axis
 export type StageAssetRequest = { uid: AssetUid, note?: string | null, };
 
 export type TagFacet = "题材" | "风格" | "氛围" | "特性";
+
+export type TagMerge = { alias: string, canonical: ControlledTag, };
 
 export type TagsRequest = { facet?: TagFacet | null, };
 

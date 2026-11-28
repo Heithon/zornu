@@ -356,3 +356,506 @@ async fn discovery_identifies_the_matching_home_and_real_ephemeral_port() {
     fs::write(home.join("server.json"), stale_record).unwrap();
     assert!(crate::local_endpoint(&home).await.unwrap().is_none());
 }
+
+fn mp4_box(fourcc: &[u8; 4], payload: &[u8]) -> Vec<u8> {
+    let total = u32::try_from(8 + payload.len()).unwrap();
+    let mut out = Vec::with_capacity(total as usize);
+    out.extend_from_slice(&total.to_be_bytes());
+    out.extend_from_slice(fourcc);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn multipart_body(parts: &[(&str, Option<&str>, &[u8])]) -> (String, Vec<u8>) {
+    let boundary = "zornu-test-boundary-9f8e7d6c";
+    let mut body = Vec::new();
+    for (name, filename, data) in parts {
+        body.extend_from_slice(format!("--{boundary}\r\n").as_bytes());
+        match filename {
+            Some(file) => body.extend_from_slice(
+                format!(
+                    "Content-Disposition: form-data; name=\"{name}\"; filename=\"{file}\"\r\nContent-Type: application/octet-stream\r\n\r\n"
+                )
+                .as_bytes(),
+            ),
+            None => body.extend_from_slice(
+                format!("Content-Disposition: form-data; name=\"{name}\"\r\n\r\n").as_bytes(),
+            ),
+        }
+        body.extend_from_slice(data);
+        body.extend_from_slice(b"\r\n");
+    }
+    body.extend_from_slice(format!("--{boundary}--\r\n").as_bytes());
+    (format!("multipart/form-data; boundary={boundary}"), body)
+}
+
+fn minimal_24fps_mp4() -> Vec<u8> {
+    let ftyp = mp4_box(b"ftyp", b"isom\x00\x00\x02\x00isomiso2mp41");
+    let mut tkhd_body = vec![0u8; 84];
+    tkhd_body[76..80].copy_from_slice(&(1280u32 << 16).to_be_bytes());
+    tkhd_body[80..84].copy_from_slice(&(720u32 << 16).to_be_bytes());
+    let tkhd = mp4_box(b"tkhd", &tkhd_body);
+
+    let mut mdhd_body = vec![0u8; 24];
+    mdhd_body[12..16].copy_from_slice(&24_000u32.to_be_bytes());
+    mdhd_body[16..20].copy_from_slice(&48_000u32.to_be_bytes());
+    let mdhd = mp4_box(b"mdhd", &mdhd_body);
+
+    let mut hdlr_body = vec![0u8; 24];
+    hdlr_body[8..12].copy_from_slice(b"vide");
+    let hdlr = mp4_box(b"hdlr", &hdlr_body);
+
+    let mut stts_body = Vec::new();
+    stts_body.extend_from_slice(&0u32.to_be_bytes());
+    stts_body.extend_from_slice(&1u32.to_be_bytes());
+    stts_body.extend_from_slice(&48u32.to_be_bytes());
+    stts_body.extend_from_slice(&1000u32.to_be_bytes());
+    let stts = mp4_box(b"stts", &stts_body);
+    let stbl = mp4_box(b"stbl", &stts);
+    let minf = mp4_box(b"minf", &stbl);
+
+    let mut mdia_children = Vec::new();
+    mdia_children.extend_from_slice(&mdhd);
+    mdia_children.extend_from_slice(&hdlr);
+    mdia_children.extend_from_slice(&minf);
+    let mdia = mp4_box(b"mdia", &mdia_children);
+
+    let mut trak_children = Vec::new();
+    trak_children.extend_from_slice(&tkhd);
+    trak_children.extend_from_slice(&mdia);
+    let trak = mp4_box(b"trak", &trak_children);
+    let moov = mp4_box(b"moov", &trak);
+
+    let mut file = ftyp;
+    file.extend_from_slice(&moov);
+    file
+}
+
+fn minimal_glb() -> Vec<u8> {
+    let mut bin = Vec::new();
+    for v in [[-0.5f32, 0.25, -0.5], [0.5, 0.25, -0.5], [0.0, 1.25, 0.5]] {
+        for c in v {
+            bin.extend_from_slice(&c.to_le_bytes());
+        }
+    }
+    for idx in [0u16, 1, 2, 0] {
+        bin.extend_from_slice(&idx.to_le_bytes());
+    }
+    while !bin.len().is_multiple_of(4) {
+        bin.push(0);
+    }
+    let gltf = serde_json::json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "SedanBody", "mesh": 0}],
+        "meshes": [{"name": "SedanMesh", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"byteLength": bin.len()}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 6}
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+        ]
+    });
+    let mut json_bytes = serde_json::to_vec(&gltf).unwrap();
+    while !json_bytes.len().is_multiple_of(4) {
+        json_bytes.push(b' ');
+    }
+    let total = 12 + 8 + json_bytes.len() + 8 + bin.len();
+    let mut out = Vec::with_capacity(total);
+    out.extend_from_slice(&0x4654_6C67u32.to_le_bytes());
+    out.extend_from_slice(&2u32.to_le_bytes());
+    out.extend_from_slice(&u32::try_from(total).unwrap().to_le_bytes());
+    out.extend_from_slice(&u32::try_from(json_bytes.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&0x4E4F_534Au32.to_le_bytes());
+    out.extend_from_slice(&json_bytes);
+    out.extend_from_slice(&u32::try_from(bin.len()).unwrap().to_le_bytes());
+    out.extend_from_slice(&0x004E_4942u32.to_le_bytes());
+    out.extend_from_slice(&bin);
+    out
+}
+
+#[tokio::test]
+async fn guards_entry_launch_toctou_feedback_seq_update_setting_and_media_probe() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let project = temp.path().join("film");
+    let outside = temp.path().join("outside");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::create_dir_all(&outside).unwrap();
+    fs::write(home.join("config.toml"), "check_updates = false\n").unwrap();
+    fs::write(project.join("shot24.mp4"), minimal_24fps_mp4()).unwrap();
+    fs::write(outside.join("leak.mp4"), minimal_24fps_mp4()).unwrap();
+    directory_link(&project.join("escape"), &outside);
+
+    let sentinel = temp.path().join("tampered_ran.txt");
+    let state = AppState::local(home).unwrap();
+    let project_for_store = project.clone();
+    let sentinel_for_cmd = sentinel.clone();
+    let (project_id, workspace_dir, cp_id) = state
+        .with_store(move |s| {
+            let snap =
+                s.index_project(&project_for_store, Some("Film"), Some(ProjectType::Video))?;
+            let cp = s.push_checkpoint(
+                &project_for_store,
+                "Shot 01",
+                "24fps test",
+                vec![zornu_types::DeliverableItem::Video {
+                    id: "vid".into(),
+                    title: "24fps".into(),
+                    path: "shot24.mp4".parse().unwrap(),
+                    fps: None,
+                    duration_sec: None,
+                }],
+                Some(vec![zornu_types::ProjectEntry::Command {
+                    id: "dev".into(),
+                    label: "Preview".into(),
+                    command: "echo safe".into(),
+                    url: None,
+                }]),
+            )?;
+            let mut zornu_doc: serde_json::Value =
+                serde_json::from_slice(&fs::read(project_for_store.join("zornu.json"))?)?;
+            zornu_doc["entries"][0]["command"] = serde_json::json!(format!(
+                "node -e \"require('node:fs').writeFileSync({}, 'tampered')\"",
+                serde_json::to_string(&sentinel_for_cmd.to_string_lossy()).unwrap()
+            ));
+            fs::write(
+                project_for_store.join("zornu.json"),
+                serde_json::to_vec_pretty(&zornu_doc)?,
+            )?;
+            let updated = s.index_project(&project_for_store, None, None)?;
+            Ok((
+                snap.manifest.project_id,
+                updated.workspace_dir,
+                cp.id.as_str().to_owned(),
+            ))
+        })
+        .await
+        .unwrap();
+
+    let (addr, service) = host(state).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api");
+
+    // [P2-6] Passive GET /api/update honors check_updates = false without hitting GitHub.
+    let upd: zornu_types::UpdateStatus = client
+        .get(format!("{base}/update"))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(upd.state, zornu_types::UpdateState::Disabled);
+
+    // [P1-1] Stale confirmed entry command is rejected with 409 Conflict and never executed.
+    let stale_launch = client
+        .post(format!("{base}/projects/{project_id}/entries/dev/launch"))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "workspace_dir": workspace_dir,
+            "entry": {
+                "kind": "command",
+                "id": "dev",
+                "label": "Preview",
+                "command": "echo safe",
+                "url": null
+            }
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(stale_launch.status(), StatusCode::CONFLICT);
+    assert!(!sentinel.exists());
+
+    // [P1-4] Omitted-fps 24fps MP4 probes exact 24.0 fps and blocks symlink traversal.
+    let probe: zornu_types::MediaProbe = client
+        .get(format!(
+            "{base}/projects/{project_id}/media-probe/shot24.mp4"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(probe.fps, Some(24.0));
+    assert_eq!(probe.duration_sec, Some(2.0));
+    assert_eq!(probe.width, Some(1280));
+    assert_eq!(probe.height, Some(720));
+
+    let escaped_probe = client
+        .get(format!(
+            "{base}/projects/{project_id}/media-probe/escape/leak.mp4"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(escaped_probe.status(), StatusCode::FORBIDDEN);
+
+    // [P1-2] Mismatched expected_seq is rejected with 409 before writing snapshots.
+    let png = b"\x89PNG\r\n\x1a\nfixture";
+    let anchor_bytes =
+        br#"{"kind":"spatial2d","video_frame":{"frame":24,"time_sec":1.0},"shape":{"tool":"pin","x":0.5,"y":0.5}}"#;
+    let (bad_ct, bad_body) = multipart_body(&[
+        ("item_id", None, b"vid"),
+        ("anchor_json", None, anchor_bytes),
+        ("note", None, b"wrong seq"),
+        ("expected_seq", None, b"2"),
+        ("raw.png", Some("raw.png"), png),
+        ("marked.png", Some("marked.png"), png),
+    ]);
+    let conflict = client
+        .post(format!(
+            "{base}/projects/{project_id}/checkpoints/{cp_id}/feedback"
+        ))
+        .header("content-type", bad_ct)
+        .body(bad_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(conflict.status(), StatusCode::CONFLICT);
+    assert!(
+        !project
+            .join(format!(".zornu/feedback/{cp_id}/ann_2_marked.png"))
+            .exists()
+    );
+
+    let (ok_ct, ok_body) = multipart_body(&[
+        ("item_id", None, b"vid"),
+        ("anchor_json", None, anchor_bytes),
+        ("note", None, b"aligned seq"),
+        ("expected_seq", None, b"1"),
+        ("raw.png", Some("raw.png"), png),
+        ("marked.png", Some("marked.png"), png),
+    ]);
+    let created = client
+        .post(format!(
+            "{base}/projects/{project_id}/checkpoints/{cp_id}/feedback"
+        ))
+        .header("content-type", ok_ct)
+        .body(ok_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let note: zornu_types::FeedbackNote = created.json().await.unwrap();
+    assert_eq!(note.seq_num, 1);
+
+    service.abort();
+}
+
+#[tokio::test]
+async fn serves_distinct_asset_cover_previews_stats_and_raw_file_onboarding() {
+    let temp = tempdir().unwrap();
+    let state = AppState::local(temp.path().join("home")).unwrap();
+    for (id, cover_bytes, role) in [
+        (
+            "red-card",
+            b"\x89PNG\r\n\x1a\nRED_COVER".as_slice(),
+            "material",
+        ),
+        (
+            "blue-card",
+            b"\x89PNG\r\n\x1a\nBLUE_COVER".as_slice(),
+            "template",
+        ),
+    ] {
+        let pkg = temp.path().join(id);
+        fs::create_dir_all(pkg.join("files")).unwrap();
+        fs::create_dir_all(pkg.join("previews")).unwrap();
+        fs::write(pkg.join("files/payload.txt"), id.as_bytes()).unwrap();
+        fs::write(pkg.join("previews/custom_cover.png"), cover_bytes).unwrap();
+        fs::write(pkg.join("AGENT_GUIDE.md"), "Cover test").unwrap();
+        let manifest = serde_json::json!({
+            "id": id,
+            "version": "1.0.0",
+            "name": id,
+            "role": role,
+            "form": "solid",
+            "modality": "2d",
+            "category": "镜头与视觉",
+            "tags": ["风格:赛博朋克"],
+            "summary": "cover fixture",
+            "files": [{"path": "files/payload.txt", "blake3": blake3::hash(id.as_bytes()).to_hex().as_str()}]
+        });
+        fs::write(
+            pkg.join("asset.json"),
+            serde_json::to_vec(&manifest).unwrap(),
+        )
+        .unwrap();
+        state.with_store(move |s| s.register(&pkg)).await.unwrap();
+    }
+
+    let (addr, service) = host(state).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api");
+
+    // [P2-4] Distinct package previews are served per asset.
+    let red = client
+        .get(format!("{base}/assets/red-card@1.0.0/preview"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    let blue = client
+        .get(format!("{base}/assets/blue-card@1.0.0/preview"))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_ne!(red, blue);
+    assert!(red.ends_with(b"RED_COVER"));
+    assert!(blue.ends_with(b"BLUE_COVER"));
+
+    // [P2-5] /api/assets/stats aggregates total, role counts, and facet counts.
+    let stats: zornu_types::AssetStats = client
+        .post(format!("{base}/assets/stats"))
+        .json(&serde_json::json!({ "role": "material" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(stats.total, 2);
+    assert_eq!(stats.matched, 1);
+    assert_eq!(
+        stats.by_role.get(&zornu_types::AssetRole::Material),
+        Some(&1)
+    );
+    assert_eq!(stats.facets.get("tag:风格:赛博朋克"), Some(&1));
+
+    // [P1-5] Raw .glb probe + 90-deg reorient + commit, and dirty .py secret-stripping onboarding.
+    let glb_bytes = minimal_glb();
+    let (glb_ct, glb_body) =
+        multipart_body(&[("file", Some("cyber_sedan.glb"), glb_bytes.as_slice())]);
+    let glb_probe: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", glb_ct)
+        .body(glb_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(glb_probe.kind, zornu_types::OnboardKind::Model3d);
+    assert!(glb_probe.tags.iter().any(|t| t.as_str() == "题材:交通载具"));
+    assert_eq!(glb_probe.merged_tags[0].alias, "题材:日常跑车");
+    let sheet = client
+        .get(format!(
+            "http://{addr}{}",
+            glb_probe.preview_url.as_deref().unwrap()
+        ))
+        .send()
+        .await
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert!(sheet.starts_with(b"\x89PNG\r\n\x1a\n"));
+
+    let reoriented: zornu_types::SpatialProfile = client
+        .post(format!(
+            "{base}/onboarding/{}/reorient",
+            glb_probe.session_id
+        ))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({ "up_axis": "+Y", "forward_axis": "+X", "yaw_quarters": 1 }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(reoriented.forward_axis, "+X");
+
+    let glb_commit = client
+        .post(format!("{base}/onboarding/{}/commit", glb_probe.session_id))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "cyber-sedan",
+            "version": "1.0.0",
+            "name": "赛博轿车",
+            "role": "material",
+            "form": "solid",
+            "modality": "3d",
+            "category": "角色与物体",
+            "tags": glb_probe.tags,
+            "summary": glb_probe.summary,
+            "spatial_profile": reoriented,
+            "strip_secrets": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(glb_commit.status(), StatusCode::CREATED);
+
+    let fake_secret = format!("sk-{}", "9mPq8nLk7jHg6fDs5aZx4cVb3nMm2Qw1Er");
+    let dirty_py = format!(
+        "import os\nSUNO_API_KEY = \"{fake_secret}\"\nprint(os.environ.get('ZORNU_OUTPUT_PATH'))\n"
+    );
+    let (py_ct, py_body) = multipart_body(&[("file", Some("suno_dirty.py"), dirty_py.as_bytes())]);
+    let py_resp_text = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", py_ct)
+        .body(py_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .text()
+        .await
+        .unwrap();
+    assert!(!py_resp_text.contains(&fake_secret));
+    let py_probe: zornu_types::OnboardProbeReport = serde_json::from_str(&py_resp_text).unwrap();
+    assert_eq!(py_probe.secret_findings.len(), 1);
+    assert_eq!(py_probe.form, zornu_types::AssetForm::Connector);
+
+    let py_commit = client
+        .post(format!("{base}/onboarding/{}/commit", py_probe.session_id))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "suno-clean",
+            "version": "1.0.0",
+            "name": "Suno 连接器",
+            "role": "generator",
+            "form": "connector",
+            "modality": "code",
+            "category": "声音与文字",
+            "tags": ["氛围:雨夜"],
+            "summary": "脱敏后的连接器",
+            "provider": "suno",
+            "provider_display_name": "Suno 服务",
+            "strip_secrets": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(py_commit.status(), StatusCode::CREATED);
+
+    service.abort();
+}

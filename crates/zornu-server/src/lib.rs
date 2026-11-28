@@ -9,6 +9,7 @@ mod events;
 mod http_tests;
 pub mod mcp;
 mod media;
+mod onboard;
 mod routes;
 
 #[cfg(feature = "embed-ui")]

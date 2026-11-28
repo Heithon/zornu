@@ -71,6 +71,12 @@ fn sync_contracts(check: bool) -> Result<()> {
     bindings.visit::<zornu_types::CheckpointRequest>();
     bindings.visit::<zornu_types::FeedbackQuery>();
     bindings.visit::<zornu_types::CredentialPromptEvent>();
+    bindings.visit::<zornu_types::LaunchEntryRequest>();
+    bindings.visit::<zornu_types::AssetStats>();
+    bindings.visit::<zornu_types::MediaProbe>();
+    bindings.visit::<zornu_types::OnboardProbeReport>();
+    bindings.visit::<zornu_types::OnboardReorientRequest>();
+    bindings.visit::<zornu_types::OnboardCommitRequest>();
     let declarations = bindings.0.into_values().collect::<Vec<_>>().join("\n\n");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let artifacts = [

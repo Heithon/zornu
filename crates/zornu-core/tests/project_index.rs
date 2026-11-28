@@ -216,7 +216,15 @@ fn feedback_roundtrip_rollback_and_scoped_resolution() {
         let anchor: FeedbackAnchor = serde_json::from_value(value).unwrap();
         let pair = (i < 2).then_some((PNG, PNG));
         let created = store
-            .add_feedback("film", &cp, item, &anchor, "review", pair)
+            .add_feedback(zornu_core::feedback::NewFeedback {
+                project: "film",
+                checkpoint: &cp,
+                item_id: item,
+                anchor: &anchor,
+                note: "review",
+                images: pair,
+                expected_seq: None,
+            })
             .unwrap();
         assert_eq!(created.anchor, anchor);
         assert_eq!(created.seq_num as usize, i + 1);
@@ -231,21 +239,38 @@ fn feedback_roundtrip_rollback_and_scoped_resolution() {
         }
     }
     store
-        .add_feedback("film", &old, "img", &pin(), "keep", None)
+        .add_feedback(zornu_core::feedback::NewFeedback {
+            project: "film",
+            checkpoint: &old,
+            item_id: "img",
+            anchor: &pin(),
+            note: "keep",
+            images: None,
+            expected_seq: None,
+        })
         .unwrap();
     assert!(matches!(
-        store.add_feedback(
-            "film",
-            &cp,
-            "img",
-            &pin(),
-            "invalid",
-            Some((b"not-png", PNG))
-        ),
+        store.add_feedback(zornu_core::feedback::NewFeedback {
+            project: "film",
+            checkpoint: &cp,
+            item_id: "img",
+            anchor: &pin(),
+            note: "invalid",
+            images: Some((b"not-png", PNG)),
+            expected_seq: None,
+        }),
         Err(StoreError::InvalidFeedback(_))
     ));
     assert!(matches!(
-        store.add_feedback("film", &cp, "unknown", &pin(), "missing", None),
+        store.add_feedback(zornu_core::feedback::NewFeedback {
+            project: "film",
+            checkpoint: &cp,
+            item_id: "unknown",
+            anchor: &pin(),
+            note: "missing",
+            images: None,
+            expected_seq: None,
+        }),
         Err(StoreError::UnknownDeliverable)
     ));
     assert!("../base".parse::<CheckpointId>().is_err());
@@ -253,7 +278,15 @@ fn feedback_roundtrip_rollback_and_scoped_resolution() {
     db.execute_batch("CREATE TRIGGER fail_feedback BEFORE INSERT ON feedback_notes BEGIN SELECT RAISE(ABORT,'synthetic failure'); END").unwrap();
     assert!(
         store
-            .add_feedback("film", &cp, "img", &pin(), "retry", Some((PNG, PNG)))
+            .add_feedback(zornu_core::feedback::NewFeedback {
+                project: "film",
+                checkpoint: &cp,
+                item_id: "img",
+                anchor: &pin(),
+                note: "retry",
+                images: Some((PNG, PNG)),
+                expected_seq: None,
+            })
             .is_err()
     );
     let dir = project.join(".zornu/feedback/base");
@@ -283,7 +316,15 @@ fn feedback_roundtrip_rollback_and_scoped_resolution() {
     );
     assert_eq!(
         reopened
-            .add_feedback("film", &cp, "img", &pin(), "retry", Some((PNG, PNG)))
+            .add_feedback(zornu_core::feedback::NewFeedback {
+                project: "film",
+                checkpoint: &cp,
+                item_id: "img",
+                anchor: &pin(),
+                note: "retry",
+                images: Some((PNG, PNG)),
+                expected_seq: Some(6),
+            })
             .unwrap()
             .seq_num,
         6
@@ -303,14 +344,15 @@ fn parallel_feedback_allocates_distinct_numbers() {
             s.spawn(|| {
                 let mut writer = AssetStore::open_in(&home).unwrap();
                 writer
-                    .add_feedback(
-                        "film",
-                        &"base".parse().unwrap(),
-                        "img",
-                        &pin(),
-                        "note",
-                        Some((PNG, PNG)),
-                    )
+                    .add_feedback(zornu_core::feedback::NewFeedback {
+                        project: "film",
+                        checkpoint: &"base".parse().unwrap(),
+                        item_id: "img",
+                        anchor: &pin(),
+                        note: "note",
+                        images: Some((PNG, PNG)),
+                        expected_seq: None,
+                    })
                     .unwrap();
             });
         }
@@ -378,14 +420,15 @@ fn feedback_directory_links_never_write_outside_project() {
     }
     assert!(
         store
-            .add_feedback(
-                "film",
-                &"base".parse().unwrap(),
-                "img",
-                &pin(),
-                "note",
-                Some((PNG, PNG))
-            )
+            .add_feedback(zornu_core::feedback::NewFeedback {
+                project: "film",
+                checkpoint: &"base".parse().unwrap(),
+                item_id: "img",
+                anchor: &pin(),
+                note: "note",
+                images: Some((PNG, PNG)),
+                expected_seq: None,
+            })
             .is_err()
     );
     assert!(fs::read_dir(outside).unwrap().next().is_none());
@@ -460,7 +503,15 @@ fn three_project_wal_torture() {
             while Instant::now() < until {
                 for (id, _, _) in &projects {
                     writer
-                        .add_feedback(id, &cp, "img", &anchor, "review", Some((PNG, PNG)))
+                        .add_feedback(zornu_core::feedback::NewFeedback {
+                            project: id,
+                            checkpoint: &cp,
+                            item_id: "img",
+                            anchor: &anchor,
+                            note: "review",
+                            images: Some((PNG, PNG)),
+                            expected_seq: None,
+                        })
                         .unwrap();
                 }
                 pass += 1;

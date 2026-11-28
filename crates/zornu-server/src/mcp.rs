@@ -19,7 +19,7 @@ use zornu_types::{
 
 use crate::AppState;
 
-fn search_query(request: SearchRequest) -> db::AssetQuery {
+pub(crate) fn search_query(request: SearchRequest) -> db::AssetQuery {
     let mut filters = request.filters.unwrap_or_default();
     if let Some(role) = request.role {
         filters.push(AssetFilter::Role(Selection::Is(role)));
@@ -47,7 +47,7 @@ fn search_query(request: SearchRequest) -> db::AssetQuery {
     }
 }
 
-async fn with_db<F>(state: &AppState, action: F) -> Result<Value>
+pub(crate) async fn with_db<F>(state: &AppState, action: F) -> Result<Value>
 where
     F: FnOnce(&Path) -> Result<Value> + Send + 'static,
 {

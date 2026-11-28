@@ -137,16 +137,28 @@ pub(crate) fn recover(db: &mut Connection, work: &Workspace, project: &str) -> R
     Ok(())
 }
 
+#[derive(Clone, Copy)]
+pub struct NewFeedback<'a> {
+    pub project: &'a str,
+    pub checkpoint: &'a CheckpointId,
+    pub item_id: &'a str,
+    pub anchor: &'a FeedbackAnchor,
+    pub note: &'a str,
+    pub images: Option<(&'a [u8], &'a [u8])>,
+    pub expected_seq: Option<u32>,
+}
+
 impl AssetStore {
-    pub fn add_feedback(
-        &mut self,
-        project: &str,
-        cp: &CheckpointId,
-        item_id: &str,
-        anchor: &FeedbackAnchor,
-        note: &str,
-        images: Option<(&[u8], &[u8])>,
-    ) -> Result<FeedbackNote> {
+    pub fn add_feedback(&mut self, input: NewFeedback<'_>) -> Result<FeedbackNote> {
+        let NewFeedback {
+            project,
+            checkpoint: cp,
+            item_id,
+            anchor,
+            note,
+            images,
+            expected_seq,
+        } = input;
         if let Some((raw, marked)) = images
             && !(raw.starts_with(PNG) && marked.starts_with(PNG))
         {
@@ -196,6 +208,11 @@ impl AssetStore {
             params![project, cp.as_str()],
             |r| r.get(0),
         )?;
+        if expected_seq.is_some_and(|expected| expected != seq) {
+            return Err(StoreError::ProjectConflict(
+                "批注序号已更新，请重新生成标注图后提交",
+            ));
+        }
         let id = new_id(&self.db, "ann")?;
         let pair = if let Some((raw, marked)) = images {
             let dir = make_dir(&make_dir(&work.control, "feedback")?, cp.as_str())?;

@@ -32,6 +32,7 @@ use zornu_types::{
 
 pub(crate) fn router() -> Router<AppState> {
     let submit_form = Router::new()
+        .route("/api/credentials/providers", post(define_provider))
         .route("/api/credentials/prompts/{nonce}", post(submit))
         .route("/api/credentials/providers/{provider}/prompt", post(prompt))
         .route_layer(DefaultBodyLimit::max(64 * 1024))
@@ -83,6 +84,17 @@ async fn providers(State(state): State<AppState>) -> HttpResult<impl IntoRespons
         .map_err(anyhow::Error::from)?
         .map_err(anyhow::Error::from)?;
     Ok(Json(list))
+}
+
+async fn define_provider(
+    State(state): State<AppState>,
+    Json(DefineCredential { definition }): Json<DefineCredential>,
+) -> HttpResult<impl IntoResponse> {
+    let receipt = tokio::task::spawn_blocking(move || state.inner.vault.define(&definition))
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(receipt))
 }
 
 /// 由工作台用户主动发起录入。返回本机填写页路径并经 SSE 广播，密钥直接提交给该页。

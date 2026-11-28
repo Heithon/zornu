@@ -1,9 +1,10 @@
 //! SQLite 资产索引。每个调用方持有自己的连接，写事务同时维护资产、标签和全文索引。
 
 mod search;
-pub use search::{AssetFilter, AssetQuery, MatchMode, Selection, search};
+pub use search::{AssetFilter, AssetQuery, MatchMode, Selection, search, stats};
 
 use std::{
+    collections::BTreeMap,
     env, fs,
     path::{Path, PathBuf},
     time::Duration,
@@ -197,4 +198,16 @@ pub fn list_tags(
     )?;
     let rows = stmt.query_map(params![facet, builtin_only], |r| r.get::<_, String>(0))?;
     rows.map(|row| Ok(ControlledTag::try_from(row?)?)).collect()
+}
+
+/// 读取同义标签映射表（alias -> 标准受控词条），用于工作台导入时实时展示同义词归并。
+pub fn list_tag_aliases(conn: &Connection) -> Result<BTreeMap<String, ControlledTag>> {
+    let mut stmt = conn.prepare_cached("SELECT alias, tag FROM tag_aliases ORDER BY alias")?;
+    let rows = stmt.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    let mut out = BTreeMap::new();
+    for row in rows {
+        let (alias, tag) = row?;
+        out.insert(alias, ControlledTag::try_from(tag)?);
+    }
+    Ok(out)
 }
