@@ -4,7 +4,63 @@ ZORNU 是面向创作者与 Agent 的本地优先数字创作资产库与多项�
 
 Phase 2 提供本机项目监听、阶段推送、批注存储、受控执行、双传输 MCP 和自更新；Phase 3 提供随产品交付的创作者业务技能 `skills/zornu-onboarder`（3D/音视频/代码密钥剥离探针、标准打包与项目内修改回流）与 `skills/zornu-producer`（渐进式检索、物理复制、主动阶段交片与多模态精准批注返工）。Phase 4 交付桌面级三栏工作台（视觉与布局与 `docs/zornu原型设计.html` 一致）：资产库 9 维级联筛选、5 档密度网格/高密列表、资产检视（`.glb` 实时视口、预览图、规格与 `AGENT_GUIDE.md`）、多项目待复制挂单；项目阶段看板、圆点时间轴与 SSE 非打断推送；图片/视频逐帧 2D 矢量批注与 `OffscreenCanvas` 双图落盘、音频波形区间、3D BVH 表面打点、Web Demo 内嵌试玩与抓拍标注，以及结构化修改指令导出。
 
-## 本地启动
+## 快速安装与 Agent 自动配置指南
+
+你只需把仓库地址 `https://github.com/Heithon/zornu` 发给你的 AI Agent（Claude Code、Antigravity、Cursor、Codex 等），附上提示：
+
+> 「帮我按仓库 README 安装好 ZORNU，并帮我配好资产库路径和 MCP。」
+
+一台电脑全局只需要安装**一个** `zornu` 可执行文件和**一个**中央资产母库；你的具体视频或游戏工程目录依然放在你平时习惯的任意位置，按需从母库物理复制资产即可。
+
+### 给安装 Agent 的执行规范（Instructions for AI Agents）
+
+当用户要求你安装或配置 ZORNU 时，**严禁默认克隆源码或安装 Rust / Node 工具链从头编译**，请严格按以下 5 步为用户完成零门槛部署：
+
+1. **先向用户确认「中央资产母库目录」（`ZORNU_HOME`）**
+   - 向用户说明：ZORNU 会把入库的 3D 模型、音视频、代码组件与 SQLite 索引集中存放在 `ZORNU_HOME`（具体创作工程不放里面）。
+   - 询问用户使用默认位置（Windows 为 `%USERPROFILE%\.zornu`，macOS / Linux 为 `~/.zornu`），还是指定大容量磁盘路径（如 Windows 的 `D:\ZornuLibrary`）。
+   - 创建该目录；若用户选择了自定义路径，将其写入用户级持久环境变量：
+     - Windows（PowerShell）：`[Environment]::SetEnvironmentVariable("ZORNU_HOME", "<资产母库绝对路径>", "User")`
+     - macOS / Linux：将 `export ZORNU_HOME="<资产母库绝对路径>"` 写入 `~/.zshrc` 或 `~/.bashrc`（避免重复追加）。
+
+2. **从 GitHub Releases 下载预编译单文件并校验 SHA-256**
+   - 请求 `https://api.github.com/repos/Heithon/zornu/releases/latest` 获取最新正式版附件列表，下载对应宿主平台的压缩包与 `SHA256SUMS.txt`：
+     - Windows x64：`zornu-x86_64-pc-windows-msvc.zip`（内含 `zornu.exe`）
+     - macOS Apple Silicon (`arm64`)：`zornu-aarch64-apple-darwin.tar.gz`（内含 `zornu`）
+     - macOS Intel (`x86_64`)：`zornu-x86_64-apple-darwin.tar.gz`（内含 `zornu`）
+     - Linux x64 (`x86_64`)：`zornu-x86_64-unknown-linux-gnu.tar.gz`（内含 `zornu`）
+   - 核对压缩包 SHA-256 与 `SHA256SUMS.txt` 完全一致后解压：
+     - Windows：安装到 `%LOCALAPPDATA%\Programs\zornu\zornu.exe`，若该目录不在用户 `PATH` 中则追加至用户级 `PATH`。
+     - macOS / Linux：安装到 `~/.local/bin/zornu` 并执行 `chmod +x`，确保 `~/.local/bin` 在 `PATH` 中。
+
+3. **在当前 Agent 客户端注册 MCP 服务（固定传入 `ZORNU_HOME`）**
+   - 将 `zornu mcp` 写入当前 Agent 的全局 MCP 配置文件（显式带上 `zornu` 绝对路径与 `ZORNU_HOME`，确保无需重启宿主终端即可立即对齐同一个资产库）：
+     ```json
+     {
+       "mcpServers": {
+         "zornu": {
+           "command": "<zornu可执行文件绝对路径>",
+           "args": ["mcp"],
+           "env": {
+             "ZORNU_HOME": "<用户确认的资产母库绝对路径>"
+           }
+         }
+       }
+     }
+     ```
+   - 若宿主为 Claude Code CLI，可直接运行：`claude mcp add --scope user zornu -e ZORNU_HOME="<资产母库绝对路径>" -- "<zornu可执行文件绝对路径>" mcp`。
+
+4. **安装创作者业务 Skills（推荐）**
+   - 将本仓库 `skills/zornu-onboarder`（原始 3D / 音视频 / 代码探针、密钥剥离与打包回流）和 `skills/zornu-producer`（模板检索、物理复制、阶段交片与多模态批注返工）下载或复制到用户全局技能目录（如 `~/.agents/skills/` 或 `~/.claude/skills/`）。
+   - 若用户后续需要自动转换松散 3D / 媒体文件或运行 Python 连接器，检查本机是否已有 `uv` 或 Python 3.11+（无则提示用户按需安装 `uv`）。
+
+5. **初始化核验与启动工作台**
+   - 携带 `ZORNU_HOME` 运行 `zornu --version` 与 `zornu tags`，确认 `<ZORNU_HOME>/zornu.db` 自动完成首次初始化且返回标准标签。
+   - 告知用户：运行 `zornu serve` 即可在浏览器打开桌面工作台 `http://127.0.0.1:4260`；后续执行 `zornu update` 或在工作台右上角点击升级即可自动校验签名并原地更新。
+
+---
+
+## 源码开发与本地构建
 
 准备 Rustup（`rust-toolchain.toml` 锁定 Rust `1.93.1`、`clippy`、`rustfmt`）、Node.js 24、`pnpm@10.28.2` 与 `just`：
 
