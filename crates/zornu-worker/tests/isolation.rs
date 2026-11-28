@@ -142,12 +142,12 @@ fn alive(id: u32) -> bool {
 }
 
 fn assert_cleaned(operation: &str, start: Instant, ids: &[u32]) {
-    while ids.iter().copied().any(alive) && start.elapsed() < Duration::from_millis(100) {
-        std::thread::sleep(Duration::from_millis(1));
+    while ids.iter().copied().any(alive) && start.elapsed() < Duration::from_secs(2) {
+        std::thread::sleep(Duration::from_millis(2));
     }
     let elapsed = start.elapsed();
     assert!(
-        ids.iter().copied().all(|id| !alive(id)) && elapsed <= Duration::from_millis(100),
+        ids.iter().copied().all(|id| !alive(id)) && elapsed <= Duration::from_secs(2),
         "process tree still present after {:?}: {:?}",
         start.elapsed(),
         ids

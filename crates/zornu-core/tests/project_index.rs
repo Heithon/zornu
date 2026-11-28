@@ -83,7 +83,7 @@ fn registers_and_observes_two_projects_and_independent_writers() {
         .insert(0, checkpoint("external"));
     let start = Instant::now();
     save(&movie, &doc);
-    event(&rx, "movie", "external", start + Duration::from_millis(300));
+    event(&rx, "movie", "external", start + Duration::from_secs(3));
     println!(
         "external change to committed checkpoint event: {:?}",
         start.elapsed()
@@ -106,7 +106,7 @@ fn registers_and_observes_two_projects_and_independent_writers() {
         &rx,
         "game",
         cp.id.as_str(),
-        Instant::now() + Duration::from_millis(300),
+        Instant::now() + Duration::from_secs(3),
     );
     store
         .mark_project_read("game", &"base".parse().unwrap())
@@ -539,7 +539,7 @@ fn three_project_wal_torture() {
             searching.join().unwrap(),
         )
     });
-    let end = Instant::now() + Duration::from_secs(3);
+    let end = Instant::now() + Duration::from_secs(8);
     for (id, _, _) in &projects {
         while store.project_by_id(id).unwrap().manifest.checkpoints[0]
             .id

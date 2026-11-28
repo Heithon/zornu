@@ -311,21 +311,39 @@ fn ensure_probe_scripts(home: &Path) -> io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn find_in_path(name: &str) -> Option<PathBuf> {
-    let paths = env::var_os("PATH")?;
-    for dir in env::split_paths(&paths).filter(|p| p.is_absolute()) {
+fn find_all_in_path(name: &str) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    let dirs: Vec<PathBuf> = env::var_os("PATH")
+        .map(|paths| {
+            env::split_paths(&paths)
+                .filter(|p| p.is_absolute())
+                .collect()
+        })
+        .unwrap_or_default();
+    #[cfg(not(windows))]
+    let dirs = {
+        let mut d = dirs;
+        for extra in ["/opt/homebrew/bin", "/usr/local/bin"] {
+            let p = PathBuf::from(extra);
+            if !d.contains(&p) {
+                d.push(p);
+            }
+        }
+        d
+    };
+    for dir in dirs {
         #[cfg(windows)]
         let candidates = [format!("{name}.exe"), format!("{name}.cmd")];
         #[cfg(not(windows))]
         let candidates = [name.to_owned()];
         for c in candidates {
             let full = dir.join(c);
-            if full.is_file() {
-                return Some(full);
+            if full.is_file() && !out.contains(&full) {
+                out.push(full);
             }
         }
     }
-    None
+    out
 }
 
 fn spawn_quiet(
@@ -361,7 +379,7 @@ fn run_python_script(
     stdin_bytes: Option<&[u8]>,
 ) -> Result<Value, String> {
     let mut last_err = String::from("未找到可用的 uv 或 Python 3.11+ 运行时");
-    if let Some(uv) = find_in_path("uv") {
+    for uv in find_all_in_path("uv") {
         let mut args: Vec<&OsStr> = vec![
             OsStr::new("run"),
             OsStr::new("--no-project"),
@@ -379,20 +397,19 @@ fn run_python_script(
         }
     }
     for py in ["python3", "python"] {
-        let Some(bin) = find_in_path(py) else {
-            continue;
-        };
-        let mut args = vec![script.as_os_str()];
-        args.extend_from_slice(tail);
-        if let Some(out) = spawn_quiet(&bin, &args, stdin_bytes) {
-            if out.status.success()
-                && let Ok(val) = serde_json::from_slice::<Value>(&out.stdout)
-            {
-                return Ok(val);
-            }
-            let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
-            if !stderr.is_empty() {
-                last_err = stderr;
+        for bin in find_all_in_path(py) {
+            let mut args = vec![script.as_os_str()];
+            args.extend_from_slice(tail);
+            if let Some(out) = spawn_quiet(&bin, &args, stdin_bytes) {
+                if out.status.success()
+                    && let Ok(val) = serde_json::from_slice::<Value>(&out.stdout)
+                {
+                    return Ok(val);
+                }
+                let stderr = String::from_utf8_lossy(&out.stderr).trim().to_owned();
+                if !stderr.is_empty() {
+                    last_err = stderr;
+                }
             }
         }
     }
