@@ -144,6 +144,18 @@ export async function exportDualPng(source: FrameSource, shape: Shape2d, num: nu
   return { raw, marked };
 }
 
+/** 在用户落笔瞬间同步拷贝当前画面到独立 OffscreenCanvas 并编码为 PNG，防止后续跳帧或未知帧率回退 0s 截错图。 */
+export function captureImmediateFrame(source: FrameSource): Promise<Blob> {
+  const scale = Math.min(1, MAX_EDGE / Math.max(source.width, source.height));
+  const w = Math.max(1, Math.round(source.width * scale));
+  const h = Math.max(1, Math.round(source.height * scale));
+  const canvas = new OffscreenCanvas(w, h);
+  const ctx = canvas.getContext("2d");
+  if (!ctx) return Promise.reject(new Error("浏览器不支持 OffscreenCanvas 2D"));
+  ctx.drawImage(source.image, 0, 0, w, h);
+  return canvas.convertToBlob({ type: "image/png" });
+}
+
 /** 读取源媒体上一点的颜色与相对明度。 */
 export function samplePixel(source: FrameSource, nx: number, ny: number) {
   const canvas = new OffscreenCanvas(source.width, source.height);

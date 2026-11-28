@@ -2,7 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Box, CircleCheck, Compass, RotateCcw, ShieldCheck, Upload, X } from "lucide-react";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { api } from "../../api/client";
-import { qk, useTags } from "../../api/queries";
+import { qk, useProviders, useTags } from "../../api/queries";
 import { errorText } from "../../lib/format";
 import { CATEGORIES, FORM_META, FORMS, ROLE_META, ROLES, tagLabel } from "../../lib/meta";
 import { useStore } from "../../store";
@@ -24,12 +24,33 @@ const FORWARD_Z: readonly string[] = ["-Y", "+X", "+Y", "-X"];
 
 const fieldLabel = { fontSize: 11, color: "var(--ink-3)", marginBottom: 5 } as const;
 
+type ConflictStrategy = "map" | "rename" | "overwrite";
+
+interface SecretPair {
+  field: string;
+  env: string;
+}
+
+function collectSecretPairs(report: OnboardProbeReport | null): SecretPair[] {
+  if (!report) return [];
+  const pairs: SecretPair[] = [];
+  for (const f of report.secret_findings) {
+    if (!pairs.some((p) => p.field === f.field_name || p.env === f.suggested_env)) {
+      pairs.push({ field: f.field_name, env: f.suggested_env });
+    }
+  }
+  return pairs;
+}
+
 export function ImportWizard() {
-  const droppedFile = useStore((s) => s.droppedFile);
-  const { closeModal, consumeDroppedFile, pickAsset, openAssets, setCredentialUrl, toast } = useStore.getState();
+  const droppedFiles = useStore((s) => s.droppedFiles);
+  const { closeModal, consumeDroppedFiles, pickAsset, openAssets, setCredentialUrl, toast } = useStore.getState();
   const client = useQueryClient();
   const knownTags = useTags().data ?? [];
+  const providers = useProviders().data ?? [];
   const fileInput = useRef<HTMLInputElement>(null);
+  const activeSessionRef = useRef<string | null>(null);
+  const committedRef = useRef(false);
 
   const [step, setStep] = useState<0 | 1 | 2>(0);
   const [report, setReport] = useState<OnboardProbeReport | null>(null);
@@ -39,6 +60,7 @@ export function ImportWizard() {
 
   const [provider, setProvider] = useState("");
   const [providerDisplay, setProviderDisplay] = useState("");
+  const [conflictStrategy, setConflictStrategy] = useState<ConflictStrategy>("map");
   const [secretInputs, setSecretInputs] = useState<Record<string, string>>({});
 
   const [id, setId] = useState("");
@@ -59,6 +81,24 @@ export function ImportWizard() {
   const [bundleReport, setBundleReport] = useState<string[] | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const abortActiveSession = useCallback(() => {
+    const sid = activeSessionRef.current;
+    if (!sid) return;
+    activeSessionRef.current = null;
+    void api.onboardAbort(sid).catch(() => undefined);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (!committedRef.current) abortActiveSession();
+    };
+  }, [abortActiveSession]);
+
+  const dismissWizard = useCallback(() => {
+    if (!committedRef.current) abortActiveSession();
+    closeModal();
+  }, [abortActiveSession, closeModal]);
+
   const refreshLibrary = useCallback(() => {
     void client.invalidateQueries({ queryKey: ["stats"] });
     void client.invalidateQueries({ queryKey: ["search"] });
@@ -66,14 +106,16 @@ export function ImportWizard() {
     void client.invalidateQueries({ queryKey: qk.providers });
   }, [client]);
 
-  const handleRawFile = useCallback(
-    async (file: File) => {
+  const handleRawFiles = useCallback(
+    async (files: readonly File[]) => {
+      if (files.length === 0) return;
       setBusy(true);
       setError(null);
       setBundleReport(null);
       try {
-        if (file.name.toLowerCase().endsWith(".zornu.zip")) {
-          const r = await api.importArchiveUpload(file);
+        const first = files[0];
+        if (files.length === 1 && first && first.name.toLowerCase().endsWith(".zornu.zip")) {
+          const r = await api.importArchiveUpload(first);
           refreshLibrary();
           pickAsset(r.bundle.root);
           setBundleReport([
@@ -84,7 +126,10 @@ export function ImportWizard() {
           ]);
           return;
         }
-        const probed = await api.onboardProbe(file);
+        abortActiveSession();
+        committedRef.current = false;
+        const probed = await api.onboardProbe(files);
+        activeSessionRef.current = probed.session_id;
         setReport(probed);
         setSpatial(probed.spatial_profile ?? null);
         setYawQuarters(0);
@@ -101,6 +146,7 @@ export function ImportWizard() {
         const defaultProvider = probed.suggested_auth?.provider ?? "";
         setProvider(defaultProvider);
         setProviderDisplay(defaultProvider ? `${defaultProvider} 服务密钥` : "");
+        setConflictStrategy("map");
         setSecretInputs({});
         setStep(probed.kind === "3d" || probed.secret_findings.length > 0 ? 1 : 2);
       } catch (e) {
@@ -109,16 +155,18 @@ export function ImportWizard() {
         setBusy(false);
       }
     },
-    [pickAsset, refreshLibrary],
+    [abortActiveSession, pickAsset, refreshLibrary],
   );
 
   useEffect(() => {
-    if (!droppedFile) return;
-    consumeDroppedFile();
-    void handleRawFile(droppedFile);
-  }, [droppedFile, consumeDroppedFile, handleRawFile]);
+    if (droppedFiles.length === 0) return;
+    const batch = [...droppedFiles];
+    consumeDroppedFiles();
+    void handleRawFiles(batch);
+  }, [droppedFiles, consumeDroppedFiles, handleRawFiles]);
 
   function resetWizard() {
+    abortActiveSession();
     setStep(0);
     setReport(null);
     setError(null);
@@ -147,37 +195,44 @@ export function ImportWizard() {
     }
   }
 
-  async function confirmSecretsStep() {
-    if (!report) return;
-    const cleanProvider = provider.trim().toLowerCase() || "external-api";
-    const fields = Array.from(new Set(report.secret_findings.map((f) => f.field_name)));
-    setBusy(true);
-    setError(null);
-    try {
-      if (fields.length > 0) {
-        await api.defineProvider({
-          provider: cleanProvider,
-          display_name: providerDisplay.trim() || `${cleanProvider} 服务密钥`,
-          fields,
-        });
-        const filled = fields.every((f) => (secretInputs[f] ?? "").trim().length > 0);
-        if (filled) {
-          const payload: Record<string, string> = {};
-          for (const f of fields) payload[f] = (secretInputs[f] ?? "").trim();
-          const promptEvt = await api.promptCredential(cleanProvider);
-          setCredentialUrl(null);
-          await api.submitCredentialPrompt(promptEvt.url, payload);
-          void client.invalidateQueries({ queryKey: qk.providers });
-          toast(`已将「${cleanProvider}」密钥写入本机系统密钥库`);
-        }
+  const cleanProvider = provider.trim().toLowerCase() || "external-api";
+  const secretPairs = collectSecretPairs(report);
+  const matchedProvider = providers.find(([def]) => def.provider === cleanProvider);
+  const existingDef = matchedProvider?.[0];
+  const existingStatus = matchedProvider?.[1];
+  const isProviderSubset = existingDef
+    ? secretPairs.every((p) => existingDef.fields.includes(p.field))
+    : false;
+  const canMapSingleField = Boolean(
+    existingDef && !isProviderSubset && existingDef.fields.length === 1 && secretPairs.length === 1,
+  );
+  const hasProviderConflict = Boolean(existingDef && !isProviderSubset);
+  const effectiveStrategy: ConflictStrategy =
+    conflictStrategy === "map" && !canMapSingleField ? "rename" : conflictStrategy;
+
+  const activeFields: string[] = (() => {
+    if (!existingDef) return secretPairs.map((p) => p.field);
+    if (isProviderSubset) return existingDef.fields;
+    if (effectiveStrategy === "map") return existingDef.fields;
+    if (effectiveStrategy === "overwrite") {
+      const merged = [...existingDef.fields];
+      for (const p of secretPairs) {
+        if (!merged.includes(p.field)) merged.push(p.field);
       }
-      setProvider(cleanProvider);
-      setStep(2);
-    } catch (e) {
-      setError(errorText(e));
-    } finally {
-      setBusy(false);
+      return merged;
     }
+    return secretPairs.map((p) => p.field);
+  })();
+
+  function confirmSecretsStep() {
+    if (!report) return;
+    setError(null);
+    if (hasProviderConflict && effectiveStrategy === "rename") {
+      setError(`凭据服务「${cleanProvider}」已存在且字段不一致，请将上方服务 ID 改为新名称（如 ${cleanProvider}-v2）或选择下方其他处理方式`);
+      return;
+    }
+    setProvider(cleanProvider);
+    setStep(2);
   }
 
   function addTagCandidate(rawText: string) {
@@ -200,6 +255,19 @@ export function ImportWizard() {
     setBusy(true);
     setError(null);
     try {
+      const firstExistingField = existingDef?.fields[0];
+      const firstPair = secretPairs[0];
+      const envFieldMap =
+        form === "connector" &&
+        hasProviderConflict &&
+        effectiveStrategy === "map" &&
+        firstExistingField &&
+        firstPair
+          ? { [firstExistingField]: firstPair.env }
+          : undefined;
+      const overwriteProvider =
+        form === "connector" && hasProviderConflict && effectiveStrategy === "overwrite";
+
       const receipt = await api.onboardCommit(report.session_id, {
         id: id.trim(),
         version: version.trim(),
@@ -211,15 +279,36 @@ export function ImportWizard() {
         tags,
         summary: summary.trim() || `${name.trim()} 自包含资产包`,
         ...(spatial ? { spatial_profile: spatial } : {}),
-        ...(provider.trim() ? { provider: provider.trim() } : {}),
+        ...(provider.trim() ? { provider: cleanProvider } : {}),
         ...(providerDisplay.trim() ? { provider_display_name: providerDisplay.trim() } : {}),
+        ...(envFieldMap ? { env_field_map: envFieldMap } : {}),
+        ...(overwriteProvider ? { overwrite_provider: true } : {}),
         strip_secrets: report.secret_findings.length > 0,
       });
+
+      committedRef.current = true;
+      activeSessionRef.current = null;
+
+      if (
+        form === "connector" &&
+        secretPairs.length > 0 &&
+        activeFields.length > 0 &&
+        activeFields.every((f) => (secretInputs[f] ?? "").trim().length > 0)
+      ) {
+        const payload: Record<string, string> = {};
+        for (const f of activeFields) payload[f] = (secretInputs[f] ?? "").trim();
+        const promptEvt = await api.promptCredential(cleanProvider);
+        setCredentialUrl(null);
+        await api.submitCredentialPrompt(promptEvt.url, payload);
+        toast(`已封装入库并将「${cleanProvider}」密钥写入本机系统密钥库`);
+      } else {
+        toast(`已封装入库「${name.trim()}」(${receipt.uid})`);
+      }
+
       refreshLibrary();
       pickAsset(receipt.uid);
       openAssets();
       closeModal();
-      toast(`已封装入库「${name.trim()}」(${receipt.uid})`);
     } catch (e) {
       setError(errorText(e));
     } finally {
@@ -279,7 +368,7 @@ export function ImportWizard() {
             <span className="pill neutral mono">
               {up} 向上 · {fwd} 正面 · 贴地 {ground >= 0 ? `+${ground}` : ground}m
             </span>
-            <button type="button" className="icon-btn" onClick={closeModal}>
+            <button type="button" className="icon-btn" onClick={dismissWizard}>
               <X className="lu" />
             </button>
           </div>
@@ -287,6 +376,7 @@ export function ImportWizard() {
         <div className="mono" style={{ fontSize: 11, color: "var(--ink-3)", marginBottom: 8 }}>
           提取规格：{report.triangle_count ?? 0} 三角面 · {report.vertex_count ?? 0} 顶点
           {report.bone_count ? ` · ${report.bone_count} 根骨骼` : ""}
+          {report.companion_files.length > 0 ? ` · 配套文件：${report.companion_files.join(", ")}` : ""}
         </div>
         <div
           style={{
@@ -343,10 +433,7 @@ export function ImportWizard() {
               type="button"
               className="btn btn-primary btn-sm"
               disabled={busy}
-              onClick={() => {
-                if (report.secret_findings.length > 0) return;
-                setStep(2);
-              }}
+              onClick={() => setStep(2)}
             >
               确认朝向
             </button>
@@ -357,9 +444,8 @@ export function ImportWizard() {
   }
 
   if (step === 1 && report && report.secret_findings.length > 0) {
-    const fields = Array.from(new Set(report.secret_findings.map((f) => f.field_name)));
     const firstLine = report.secret_findings[0]?.line ?? 1;
-    const allFilled = fields.length > 0 && fields.every((f) => (secretInputs[f] ?? "").trim().length > 0);
+    const allFilled = activeFields.length > 0 && activeFields.every((f) => (secretInputs[f] ?? "").trim().length > 0);
     return (
       <>
         <div className="dlg-top">
@@ -369,15 +455,15 @@ export function ImportWizard() {
           </span>
           <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
             <span className="pill warn mono">Line {firstLine}</span>
-            <button type="button" className="icon-btn" onClick={closeModal}>
+            <button type="button" className="icon-btn" onClick={dismissWizard}>
               <X className="lu" />
             </button>
           </div>
         </div>
         <div style={{ fontSize: 11.5, color: "var(--ink-2)", marginBottom: 8, lineHeight: 1.5 }}>
-          ZORNU 严禁明文凭据入库。确认后将非破坏性剥离字面量为环境变量读取，原文件保持不变：
+          已直接在内存中完成脱敏剥离（未向磁盘写入明文副本），完成导入后才会登记服务或更新密钥：
         </div>
-        <div className="code-block mono" style={{ marginBottom: 12, maxHeight: 140, overflowY: "auto" }}>
+        <div className="code-block mono" style={{ marginBottom: 12, maxHeight: 130, overflowY: "auto" }}>
           {report.secret_findings
             .map((f) => `- ${f.variable} = "${f.redacted_preview}"\n+ ${f.variable} = ${f.replacement}`)
             .join("\n\n")}
@@ -389,7 +475,10 @@ export function ImportWizard() {
               <input
                 className="text-field mono"
                 value={provider}
-                onChange={(e) => setProvider(e.target.value)}
+                onChange={(e) => {
+                  setProvider(e.target.value);
+                  setError(null);
+                }}
                 placeholder="suno"
               />
             </div>
@@ -397,27 +486,79 @@ export function ImportWizard() {
               <div style={fieldLabel}>显示名称</div>
               <input
                 className="text-field"
-                value={providerDisplay}
+                value={existingDef && !hasProviderConflict ? existingDef.display_name : providerDisplay}
+                disabled={Boolean(existingDef && !hasProviderConflict)}
                 onChange={(e) => setProviderDisplay(e.target.value)}
                 placeholder="Suno 配乐服务"
               />
             </div>
           </div>
-          {fields.map((fld) => (
-            <div key={fld}>
-              <div style={fieldLabel}>
-                输入 <span className="mono">{fld}</span> 保存至系统密钥库（可留空仅脱敏入库）
-              </div>
-              <input
-                className="text-field mono"
-                type="password"
-                autoComplete="off"
-                placeholder={`输入 ${provider || "API"} 密钥写入本机系统密钥库…`}
-                value={secretInputs[fld] ?? ""}
-                onChange={(e) => setSecretInputs((prev) => ({ ...prev, [fld]: e.target.value }))}
-              />
+
+          {existingDef && isProviderSubset && (
+            <div className="code-block" style={{ fontSize: 11.5, color: "var(--ok)", lineHeight: 1.5 }}>
+              已匹配现有凭据服务「{existingDef.display_name}」（状态：{existingStatus}），默认直接复用原字段与验证规则；下方留空则保持原有密钥不变。
             </div>
-          ))}
+          )}
+
+          {existingDef && hasProviderConflict && (
+            <div className="code-block" style={{ fontSize: 11.5, lineHeight: 1.55 }}>
+              <div style={{ color: "var(--warn)", fontWeight: 600, marginBottom: 6 }}>
+                现有服务「{cleanProvider}」字段（{existingDef.fields.join(", ")}）与当前脚本字段（
+                {secretPairs.map((p) => p.field).join(", ")}）不一致：
+              </div>
+              <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+                {canMapSingleField && (
+                  <button
+                    type="button"
+                    className={`pap-role-chip ${effectiveStrategy === "map" ? "on" : ""}`}
+                    onClick={() => {
+                      setConflictStrategy("map");
+                      setError(null);
+                    }}
+                  >
+                    复用现有字段 ({existingDef.fields[0]} → {secretPairs[0]?.env})
+                  </button>
+                )}
+                <button
+                  type="button"
+                  className={`pap-role-chip ${effectiveStrategy === "rename" ? "on" : ""}`}
+                  onClick={() => {
+                    setConflictStrategy("rename");
+                    setError(null);
+                  }}
+                >
+                  改用新服务 ID
+                </button>
+                <button
+                  type="button"
+                  className={`pap-role-chip ${effectiveStrategy === "overwrite" ? "on" : ""}`}
+                  onClick={() => {
+                    setConflictStrategy("overwrite");
+                    setError(null);
+                  }}
+                >
+                  合并覆盖原服务配置
+                </button>
+              </div>
+            </div>
+          )}
+
+          {(!hasProviderConflict || effectiveStrategy !== "rename") &&
+            activeFields.map((fld) => (
+              <div key={fld}>
+                <div style={fieldLabel}>
+                  输入 <span className="mono">{fld}</span> 保存至系统密钥库（留空则仅脱敏入库、不改现有密钥）
+                </div>
+                <input
+                  className="text-field mono"
+                  type="password"
+                  autoComplete="off"
+                  placeholder={`可选：完成导入时写入 ${cleanProvider} 密钥…`}
+                  value={secretInputs[fld] ?? ""}
+                  onChange={(e) => setSecretInputs((prev) => ({ ...prev, [fld]: e.target.value }))}
+                />
+              </div>
+            ))}
         </div>
         {error && (
           <div className="code-block mono" style={{ color: "var(--danger)", marginBottom: 10 }}>
@@ -428,8 +569,8 @@ export function ImportWizard() {
           <button type="button" className="btn btn-soft btn-sm" disabled={busy} onClick={resetWizard}>
             重选
           </button>
-          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={() => void confirmSecretsStep()}>
-            {busy ? "处理中…" : allFilled ? "保存密钥并继续" : "剥离密钥并继续"}
+          <button type="button" className="btn btn-primary btn-sm" disabled={busy} onClick={confirmSecretsStep}>
+            {allFilled ? "暂存密钥并继续" : "剥离密钥并继续"}
           </button>
         </div>
       </>
@@ -449,11 +590,16 @@ export function ImportWizard() {
             <span className="pill neutral">
               {ROLE_META[role].label} · {FORM_META[form].label}
             </span>
-            <button type="button" className="icon-btn" onClick={closeModal}>
+            <button type="button" className="icon-btn" onClick={dismissWizard}>
               <X className="lu" />
             </button>
           </div>
         </div>
+        {report.companion_files.length > 0 && (
+          <div className="mono" style={{ fontSize: 11, color: "var(--ink-3)", marginBottom: 8 }}>
+            主文件：{report.file_name} · 附带 {report.companion_files.length} 个关联文件：{report.companion_files.join(", ")}
+          </div>
+        )}
         <div style={{ display: "flex", flexDirection: "column", gap: 10, marginBottom: 14 }}>
           <div style={{ display: "grid", gridTemplateColumns: "1.4fr 1fr 0.7fr", gap: 8 }}>
             <div>
@@ -492,7 +638,7 @@ export function ImportWizard() {
                 value={form}
                 onChange={(e) => setForm(e.target.value as AssetForm)}
               >
-                {FORMS.map((f) => (
+                {FORMS.filter((f) => f !== "connector" || report.kind === "code").map((f) => (
                   <option key={f} value={f}>
                     {FORM_META[f].label} ({f})
                   </option>
@@ -590,7 +736,7 @@ export function ImportWizard() {
             上一步
           </button>
           <div style={{ display: "flex", gap: 6 }}>
-            <button type="button" className="btn btn-soft btn-sm" disabled={busy} onClick={closeModal}>
+            <button type="button" className="btn btn-soft btn-sm" disabled={busy} onClick={dismissWizard}>
               取消
             </button>
             <button
@@ -614,19 +760,20 @@ export function ImportWizard() {
           <Upload className="lu" />
           <span>导入资产</span>
         </div>
-        <button type="button" className="icon-btn" onClick={closeModal}>
+        <button type="button" className="icon-btn" onClick={dismissWizard}>
           <X className="lu" />
         </button>
       </div>
       <input
         ref={fileInput}
         type="file"
+        multiple
         hidden
-        accept=".glb,.gltf,.obj,.fbx,.blend,.mp4,.mov,.webm,.wav,.mp3,.flac,.ogg,.png,.jpg,.jpeg,.webp,.py,.js,.mjs,.cjs,.ts,.tsx,.md,.txt,.zip"
+        accept=".glb,.gltf,.bin,.mtl,.obj,.fbx,.blend,.mp4,.mov,.webm,.mkv,.wav,.mp3,.flac,.ogg,.png,.jpg,.jpeg,.webp,.py,.js,.mjs,.cjs,.ts,.tsx,.md,.txt,.zip"
         onChange={(e) => {
-          const picked = e.currentTarget.files?.[0];
+          const picked = e.currentTarget.files ? Array.from(e.currentTarget.files) : [];
           e.currentTarget.value = "";
-          if (picked) void handleRawFile(picked);
+          if (picked.length > 0) void handleRawFiles(picked);
         }}
       />
       <div
@@ -635,18 +782,18 @@ export function ImportWizard() {
         onDragOver={(e) => e.preventDefault()}
         onDrop={(e) => {
           e.preventDefault();
-          const dropped = e.dataTransfer.files[0];
-          if (dropped) void handleRawFile(dropped);
+          const dropped = Array.from(e.dataTransfer.files);
+          if (dropped.length > 0) void handleRawFiles(dropped);
         }}
       >
         <div style={{ display: "flex", justifyContent: "center", marginBottom: 8 }}>
           <Mascot size={72} />
         </div>
         <div style={{ fontSize: 13, fontWeight: 580 }}>
-          {busy ? "正在运行探针提取资产规格…" : "拖入原始文件自动封装，或点击选择文件"}
+          {busy ? "正在运行探针提取资产规格…" : "拖入原始文件（支持多选 .gltf + .bin 配套文件）自动封装"}
         </div>
         <div className="mono" style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 3 }}>
-          .glb .gltf .obj .fbx .blend · .wav .mp4 .png · .py .js .ts · .md · .zornu.zip
+          .glb .gltf+.bin .obj+.mtl .fbx .blend · .wav .mp4 .webm .png · .py .js .ts · .md · .zornu.zip
         </div>
       </div>
       <div style={{ display: "flex", flexDirection: "column", gap: 10, margin: "12px 0 4px" }}>

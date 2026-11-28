@@ -260,9 +260,11 @@ export function ProjectRightRail() {
     selectItem(a.itemId);
     select(a.key);
     switch (a.anchor.kind) {
-      case "spatial2d":
-        if (a.anchor.video_frame) requestSeek(a.itemId, a.anchor.video_frame.time_sec);
+      case "spatial2d": {
+        const targetSec = a.anchor.video_frame?.time_sec ?? a.draft?.captureTimeSec;
+        if (targetSec !== undefined) requestSeek(a.itemId, targetSec);
         break;
+      }
       case "video_range":
       case "audio_range":
         requestSeek(a.itemId, a.anchor.start_sec, a.anchor.end_sec);

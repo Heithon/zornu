@@ -52,7 +52,8 @@ export function Workbench() {
     const drop = (e: DragEvent) => {
       e.preventDefault();
       if (!(e.target instanceof Element) || !e.target.closest(".drop-area")) {
-        useStore.getState().openImportWithFile(e.dataTransfer?.files[0] ?? null);
+        const files = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
+        useStore.getState().openImportWithFiles(files);
       }
     };
     window.addEventListener("click", click);

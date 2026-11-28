@@ -70,8 +70,9 @@ export function useBoard(): BoardContext | null {
 
 async function frameSource(project: ProjectSnapshot, item: DeliverableItem, draft: Draft): Promise<FrameSource | null> {
   if (draft.anchor.kind !== "spatial2d") return null;
-  if (draft.captureBlob) {
-    const bitmap = await createImageBitmap(draft.captureBlob);
+  const frozen = draft.captureBlob ?? (draft.captureReady ? await draft.captureReady : undefined);
+  if (frozen) {
+    const bitmap = await createImageBitmap(frozen);
     return { image: bitmap, width: bitmap.width, height: bitmap.height, close: () => bitmap.close() };
   }
   if (item.kind === "image") {
@@ -79,7 +80,8 @@ async function frameSource(project: ProjectSnapshot, item: DeliverableItem, draf
     return { image: img, width: img.naturalWidth, height: img.naturalHeight };
   }
   if (item.kind === "video") {
-    const video = await grabVideoFrame(projectFileUrl(project.manifest.project_id, item.path), draft.anchor.video_frame?.time_sec ?? 0);
+    const atSec = draft.anchor.video_frame?.time_sec ?? draft.captureTimeSec ?? 0;
+    const video = await grabVideoFrame(projectFileUrl(project.manifest.project_id, item.path), atSec);
     return { image: video, width: video.videoWidth, height: video.videoHeight };
   }
   return null;

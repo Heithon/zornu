@@ -88,15 +88,19 @@ export const api = {
     form.set("file", file, file.name);
     return request<ImportReport>("/api/assets/import-upload", uiForm(form));
   },
-  onboardProbe: (file: File) => {
+  onboardProbe: (files: readonly File[]) => {
     const form = new FormData();
-    form.set("file", file, file.name);
+    for (const file of files) {
+      form.append("file", file, file.name);
+    }
     return request<OnboardProbeReport>("/api/onboarding/probe", uiForm(form));
   },
   onboardReorient: (session: string, q: OnboardReorientRequest) =>
     request<SpatialProfile>(`/api/onboarding/${seg(session)}/reorient`, uiJson(q)),
   onboardCommit: (session: string, q: OnboardCommitRequest) =>
     request<PackageReceipt>(`/api/onboarding/${seg(session)}/commit`, uiJson(q)),
+  onboardAbort: (session: string) =>
+    request<undefined>(`/api/onboarding/${seg(session)}`, { method: "DELETE", headers: { "x-zornu-ui": "1" } }),
   projects: () => request<ProjectSnapshot[]>("/api/projects"),
   project: (id: string) => request<ProjectSnapshot>(`/api/projects/${seg(id)}`),
   indexProject: (q: ProjectIndexRequest) => request<ProjectSnapshot>("/api/projects", json(q)),

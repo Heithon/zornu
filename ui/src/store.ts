@@ -15,8 +15,11 @@ export interface Draft {
   itemId: string;
   anchor: FeedbackAnchor;
   note: string;
-  /** Demo 实时抓拍创建草稿瞬间冻结的原始 PNG 数据，避免后续返回试玩或再次抓拍串帧。 */
+  /** 创建草稿瞬间冻结的原始画面（Demo 抓拍或暂停视频当前帧），杜绝跨帧/回退 0s 截错图。 */
   captureBlob?: Blob;
+  captureReady?: Promise<Blob>;
+  /** 视频在缺少帧率元数据下打点时保留的播放秒数。 */
+  captureTimeSec?: number;
 }
 
 export interface Capture {
@@ -67,7 +70,7 @@ interface Store {
   inspTab: "spec" | "guide";
   vpMode: VpMode | null;
   modal: ModalName | null;
-  droppedFile: File | null;
+  droppedFiles: File[];
   confirm: CommandConfirm | null;
   running: Record<string, boolean>;
   picker: DOMRect | null;
@@ -104,8 +107,8 @@ interface Store {
   setVpMode: (mode: VpMode) => void;
 
   openModal: (modal: ModalName) => void;
-  openImportWithFile: (file: File | null) => void;
-  consumeDroppedFile: () => void;
+  openImportWithFiles: (files: File[]) => void;
+  consumeDroppedFiles: () => void;
   closeModal: () => void;
   setConfirm: (confirm: CommandConfirm | null) => void;
   setRunning: (key: string, running: boolean) => void;
@@ -144,7 +147,7 @@ export const useStore = create<Store>()((set, get) => ({
   inspTab: "guide",
   vpMode: null,
   modal: null,
-  droppedFile: null,
+  droppedFiles: [],
   confirm: null,
   running: {},
   picker: null,
@@ -244,9 +247,9 @@ export const useStore = create<Store>()((set, get) => ({
   setVpMode: (vpMode) => set({ vpMode }),
 
   openModal: (modal) => set({ modal, picker: null, filterPop: null }),
-  openImportWithFile: (droppedFile) => set({ modal: "import", droppedFile, picker: null, filterPop: null }),
-  consumeDroppedFile: () => set({ droppedFile: null }),
-  closeModal: () => set({ modal: null, droppedFile: null, confirm: null }),
+  openImportWithFiles: (droppedFiles) => set({ modal: "import", droppedFiles, picker: null, filterPop: null }),
+  consumeDroppedFiles: () => set({ droppedFiles: [] }),
+  closeModal: () => set({ modal: null, droppedFiles: [], confirm: null }),
   setConfirm: (confirm) => set({ confirm }),
   setRunning: (key, running) => set((s) => ({ running: { ...s.running, [key]: running } })),
   setPicker: (picker) => set({ picker, filterPop: null }),
