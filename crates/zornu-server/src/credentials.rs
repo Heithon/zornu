@@ -33,9 +33,11 @@ use zornu_types::{
 pub(crate) fn router() -> Router<AppState> {
     let submit_form = Router::new()
         .route("/api/credentials/prompts/{nonce}", post(submit))
+        .route("/api/credentials/providers/{provider}/prompt", post(prompt))
         .route_layer(DefaultBodyLimit::max(64 * 1024))
         .route_layer(middleware::from_fn(require_ui));
     Router::new()
+        .route("/api/credentials/providers", get(providers))
         .route("/api/credentials/prompts/{nonce}",get(page))
         .route("/api/credentials/prompts/{nonce}/definition",get(definition))
         .route("/api/credentials/form.js",get(|| async {
@@ -73,6 +75,37 @@ async fn definition(
             .form(&nonce)
             .map_err(anyhow::Error::from)?,
     ))
+}
+
+async fn providers(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
+    let list = tokio::task::spawn_blocking(move || state.inner.vault.providers())
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(anyhow::Error::from)?;
+    Ok(Json(list))
+}
+
+/// 由工作台用户主动发起录入。返回本机填写页路径并经 SSE 广播，密钥直接提交给该页。
+async fn prompt(
+    State(state): State<AppState>,
+    AxumPath(provider): AxumPath<String>,
+) -> HttpResult<impl IntoResponse> {
+    let vault = state.clone();
+    let pending = tokio::task::spawn_blocking(move || vault.inner.vault.begin(&provider))
+        .await
+        .map_err(anyhow::Error::from)?
+        .map_err(anyhow::Error::from)?;
+    let event = CredentialPromptEvent {
+        url: format!("/api/credentials/prompts/{}", pending.nonce),
+    };
+    let _ = state
+        .inner
+        .events
+        .send(Notification::new("credential_prompt", &event).map_err(anyhow::Error::from)?);
+    tokio::spawn(async move {
+        let _ = pending.wait().await;
+    });
+    Ok((StatusCode::ACCEPTED, Json(event)))
 }
 
 async fn submit(

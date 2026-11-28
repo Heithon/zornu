@@ -82,6 +82,111 @@ async fn downloads_and_transfers_an_archive_between_two_local_libraries() {
     service_a.abort();
     service_b.abort();
 }
+
+#[tokio::test]
+async fn serves_asset_previews_and_lists_credential_providers_for_the_workbench() {
+    let temp = tempdir().unwrap();
+    let outside = temp.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("secret.txt"), b"host secret").unwrap();
+    let state = AppState::local(temp.path().join("home")).unwrap();
+    let package = temp.path().join("fixture");
+    fs::create_dir_all(package.join("files")).unwrap();
+    fs::create_dir(package.join("previews")).unwrap();
+    fs::write(package.join("files/story"), b"fixture").unwrap();
+    fs::write(package.join("previews/cover.png"), b"\x89PNG preview").unwrap();
+    fs::write(package.join("AGENT_GUIDE.md"), "Preview this story.").unwrap();
+    let manifest = serde_json::json!({"id":"preview","version":"1.0.0","name":"Story","role":"template","form":"blueprint","modality":"doc","category":"制作与工具","tags":[],"summary":"Sample",
+        "files":[{"path":"files/story","blake3":blake3::hash(b"fixture").to_hex().as_str()}]});
+    fs::write(
+        package.join("asset.json"),
+        serde_json::to_vec(&manifest).unwrap(),
+    )
+    .unwrap();
+    state
+        .with_store(move |store| store.register(&package))
+        .await
+        .unwrap();
+    let installed = state
+        .with_store(|store| {
+            store.asset_directory(&"preview@1.0.0".parse::<zornu_types::AssetUid>().unwrap())
+        })
+        .await
+        .unwrap();
+    directory_link(&installed.join("previews/escape"), &outside);
+    let definition: zornu_types::CredentialDefinition = serde_json::from_value(
+        serde_json::json!({"provider":"suno","display_name":"Suno","fields":["api_key"]}),
+    )
+    .unwrap();
+    state.inner.vault.define(&definition).unwrap();
+    let (addr, service) = host(state).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api");
+    let preview = client
+        .get(format!(
+            "{base}/assets/preview@1.0.0/files/previews/cover.png"
+        ))
+        .header("range", "bytes=0-3")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(preview.status().as_u16(), 206);
+    assert_eq!(&preview.bytes().await.unwrap()[..], b"\x89PNG");
+    let missing = client
+        .get(format!(
+            "{base}/assets/preview@1.0.0/files/previews/none.png"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(missing.status().as_u16(), 404);
+    let escaped = client
+        .get(format!(
+            "{base}/assets/preview@1.0.0/files/previews/escape/secret.txt"
+        ))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(escaped.status().as_u16(), 403);
+    let providers: serde_json::Value = client
+        .get(format!("{base}/credentials/providers"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(providers[0][0]["provider"], "suno");
+    assert_eq!(providers[0][1], "unconfigured");
+    let denied = client
+        .post(format!("{base}/credentials/providers/suno/prompt"))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(denied.status().as_u16(), 403);
+    let unknown = client
+        .post(format!("{base}/credentials/providers/none/prompt"))
+        .header("x-zornu-ui", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(unknown.status().as_u16(), 404);
+    let started = client
+        .post(format!("{base}/credentials/providers/suno/prompt"))
+        .header("x-zornu-ui", "1")
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(started.status().as_u16(), 202);
+    let body: zornu_types::CredentialPromptEvent = started.json().await.unwrap();
+    let form = client
+        .get(format!("http://{addr}{}", body.url))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(form.status().as_u16(), 200);
+    service.abort();
+}
 use axum::http::StatusCode;
 use std::{fs, net::SocketAddr, path::Path, time::Duration};
 use tempfile::tempdir;

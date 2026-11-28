@@ -36,6 +36,7 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/assets/{uid}", get(inspect))
         .route("/api/assets/{uid}/guide", get(guide))
         .route("/api/assets/{uid}/archive", get(export_archive))
+        .route("/api/assets/{uid}/files/{*rel}", get(asset_file))
         .route("/api/tags", get(tags))
         .route("/api/projects", get(projects).post(index))
         .route("/api/projects/{id}", get(project))
@@ -346,6 +347,18 @@ async fn file(
 ) -> HttpResult<Response> {
     let root = state
         .with_store(move |s| Ok(s.project_by_id(&id)?.workspace_dir))
+        .await?;
+    Ok(media::response(root, rel, &headers).await)
+}
+
+/// 资产包内的预览图与载荷只读流，与项目媒体共用目录围栏与 Range 处理。
+async fn asset_file(
+    State(state): State<AppState>,
+    Path((uid, rel)): Path<(AssetUid, SafeRelPath)>,
+    headers: HeaderMap,
+) -> HttpResult<Response> {
+    let root = state
+        .with_store(move |s| Ok(s.asset_directory(&uid)?.to_string_lossy().into_owned()))
         .await?;
     Ok(media::response(root, rel, &headers).await)
 }

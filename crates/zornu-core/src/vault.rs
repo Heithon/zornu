@@ -203,6 +203,20 @@ impl Vault {
         Ok(CredentialReceipt { status })
     }
 
+    /// 列出已登记的服务定义与校验状态，供本机工作台展示；不读取系统密钥库。
+    pub fn providers(&self) -> Result<Vec<(CredentialDefinition, CredentialStatus)>> {
+        let db = db::open_in(&self.home)?;
+        let mut statement =
+            db.prepare("SELECT provider FROM credential_providers ORDER BY provider")?;
+        let names = statement
+            .query_map([], |r| r.get::<_, String>(0))?
+            .collect::<rusqlite::Result<Vec<_>>>()?;
+        names
+            .iter()
+            .map(|name| lookup(&db, name)?.ok_or(VaultError::UnknownProvider))
+            .collect()
+    }
+
     pub fn credentials(&self, auth: &Auth) -> Result<SecretFields> {
         let mut db = db::open_in(&self.home)?;
         let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
