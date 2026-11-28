@@ -1,4 +1,4 @@
-//! 工作台原始文件拖放标准化向导：内存扫描脱敏、多文件配套入库、四视图缓存重绘与凭据服务复用保护。
+//! 工作台原始文件拖放标准化向导：内存扫描脱敏、多文件子路径保留、四视图缓存重绘与凭据服务复用保护。
 use std::{
     collections::{BTreeMap, HashSet},
     env,
@@ -144,39 +144,77 @@ pub(crate) fn cleanup_stale(home: &Path, max_age: Duration) {
     };
     let now = SystemTime::now();
     for entry in entries.flatten() {
-        let remove = if max_age.is_zero() {
-            true
-        } else {
-            entry
-                .metadata()
-                .and_then(|m| m.modified())
-                .ok()
-                .and_then(|t| now.duration_since(t).ok())
-                .is_some_and(|age| age > max_age)
-        };
-        if remove {
+        let stale = entry
+            .metadata()
+            .and_then(|m| m.modified())
+            .ok()
+            .and_then(|t| now.duration_since(t).ok())
+            .is_some_and(|age| age > max_age);
+        if stale {
             let _ = fs::remove_dir_all(entry.path());
         }
     }
 }
 
-fn sanitize_filename(raw: &str) -> String {
-    let base = Path::new(raw)
-        .file_name()
-        .and_then(|s| s.to_str())
-        .unwrap_or("asset.bin");
-    let cleaned: String = base
+fn sanitize_rel_segment(seg: &str) -> String {
+    let cleaned: String = seg
         .chars()
         .map(|c| match c {
-            '/' | '\\' | ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'..='\x1F' => '_',
+            ':' | '*' | '?' | '"' | '<' | '>' | '|' | '\0'..='\x1F' => '_',
             other => other,
         })
         .collect();
     let trimmed = cleaned.trim_matches([' ', '.']);
     if trimmed.is_empty() {
-        "asset.bin".to_owned()
+        "item".to_owned()
     } else {
         trimmed.to_owned()
+    }
+}
+
+fn sanitize_rel_path(raw: &str) -> HttpResult<SafeRelPath> {
+    let normalized = raw.replace('\\', "/");
+    let parts: Vec<String> = normalized
+        .split('/')
+        .map(str::trim)
+        .filter(|s| !s.is_empty() && *s != ".")
+        .map(|s| {
+            if s == ".." {
+                Err(HttpError::bad("上传文件路径不能包含上级目录跳转 .."))
+            } else {
+                Ok(sanitize_rel_segment(s))
+            }
+        })
+        .collect::<HttpResult<Vec<_>>>()?;
+    let joined = if parts.is_empty() {
+        "asset.bin".to_owned()
+    } else {
+        parts.join("/")
+    };
+    SafeRelPath::try_from(joined).map_err(|_| HttpError::bad("上传文件相对路径不合法"))
+}
+
+fn strip_shared_root_folder(paths: &mut [SafeRelPath]) {
+    if paths.len() < 2 {
+        return;
+    }
+    let Some((first_root, _)) = paths[0].as_str().split_once('/') else {
+        return;
+    };
+    let all_share = paths.iter().all(|p| {
+        p.as_str()
+            .split_once('/')
+            .is_some_and(|(r, rest)| r == first_root && !rest.is_empty())
+    });
+    if !all_share {
+        return;
+    }
+    for p in paths.iter_mut() {
+        if let Some((_, rest)) = p.as_str().split_once('/')
+            && let Ok(stripped) = SafeRelPath::try_from(rest.to_owned())
+        {
+            *p = stripped;
+        }
     }
 }
 
@@ -500,20 +538,74 @@ fn extract_findings(spec: &Value) -> Vec<SecretFinding> {
         .unwrap_or_default()
 }
 
+fn infer_provider_from_findings(findings: &[SecretFinding], preferred: Option<&str>) -> String {
+    if let Some(p) = preferred.filter(|s| !s.is_empty()) {
+        return p.to_owned();
+    }
+    let joined = findings
+        .iter()
+        .map(|f| {
+            format!(
+                "{} {}",
+                f.variable.to_ascii_lowercase(),
+                f.file.to_ascii_lowercase()
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(" ");
+    for known in [
+        "openai",
+        "elevenlabs",
+        "suno",
+        "anthropic",
+        "replicate",
+        "stability",
+        "fal",
+        "meshy",
+        "tripo",
+        "stripe",
+        "github",
+    ] {
+        if joined.contains(known) {
+            return known.to_owned();
+        }
+    }
+    "external-api".to_owned()
+}
+
+fn synthesize_auth_from_findings(
+    findings: &[SecretFinding],
+    preferred_provider: Option<&str>,
+) -> Option<Auth> {
+    if findings.is_empty() {
+        return None;
+    }
+    let mut env_map = BTreeMap::new();
+    for f in findings {
+        if !env_map.contains_key(&f.field_name) && !env_map.values().any(|v| v == &f.suggested_env)
+        {
+            env_map.insert(f.field_name.clone(), f.suggested_env.clone());
+        }
+    }
+    if env_map.is_empty() {
+        return None;
+    }
+    Some(Auth {
+        provider: infer_provider_from_findings(findings, preferred_provider),
+        env_map,
+    })
+}
+
 fn parse_code_fields(
     spec: &Value,
     ext: &str,
-) -> (Vec<SecretFinding>, Option<Auth>, Option<Driver>) {
+) -> (Vec<SecretFinding>, Option<String>, Option<Driver>) {
     let findings = extract_findings(spec);
-    let suggested_auth = spec.get("suggested_auth").and_then(|v| {
-        if v.is_null() {
-            return None;
-        }
-        let provider = v.get("provider")?.as_str()?.to_owned();
-        let env_map: BTreeMap<String, String> =
-            serde_json::from_value(v.get("env_map")?.clone()).ok()?;
-        Some(Auth { provider, env_map })
-    });
+    let primary_provider = spec
+        .get("suggested_auth")
+        .and_then(|v| v.get("provider"))
+        .and_then(Value::as_str)
+        .map(str::to_owned);
     let driver = spec
         .get("modules")
         .and_then(Value::as_array)
@@ -521,54 +613,163 @@ fn parse_code_fields(
         .and_then(|m| m.get("suggested_driver"))
         .and_then(|d| serde_json::from_value::<Driver>(d.clone()).ok())
         .or_else(|| fallback_driver(ext));
-    (findings, suggested_auth, driver)
+    (findings, primary_provider, driver)
 }
 
-type UploadedFile = (String, Zeroizing<Vec<u8>>);
+type UploadedFile = (SafeRelPath, Zeroizing<Vec<u8>>);
 
 async fn read_uploaded_files(mut form: Multipart) -> HttpResult<Vec<UploadedFile>> {
-    let mut files = Vec::new();
-    let mut seen = HashSet::new();
+    let mut raw_files: Vec<(String, Zeroizing<Vec<u8>>)> = Vec::new();
+    let mut explicit_paths: Option<Vec<String>> = None;
     while let Some(field) = form
         .next_field()
         .await
         .map_err(|e| HttpError(e.status(), e.body_text()))?
     {
-        if field.name() != Some("file") {
-            continue;
+        match field.name() {
+            Some("paths") => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|e| HttpError(e.status(), e.body_text()))?;
+                let parsed: Vec<String> = serde_json::from_str(&text)
+                    .map_err(|_| HttpError::bad("paths 字段必须为字符串数组 JSON"))?;
+                explicit_paths = Some(parsed);
+            }
+            Some("file") => {
+                let name = field.file_name().unwrap_or("asset.bin").to_owned();
+                let data = field
+                    .bytes()
+                    .await
+                    .map_err(|e| HttpError(e.status(), e.body_text()))?;
+                if data.is_empty() {
+                    return Err(HttpError::bad(&format!("上传文件不能为空：{name}")));
+                }
+                raw_files.push((name, Zeroizing::new(data.into())));
+            }
+            _ => {}
         }
-        let name = sanitize_filename(field.file_name().unwrap_or("asset.bin"));
-        if !seen.insert(name.to_ascii_lowercase()) {
-            return Err(HttpError::bad(&format!("上传文件存在同名冲突：{name}")));
-        }
-        let data = field
-            .bytes()
-            .await
-            .map_err(|e| HttpError(e.status(), e.body_text()))?;
-        if data.is_empty() {
-            return Err(HttpError::bad(&format!("上传文件不能为空：{name}")));
-        }
-        files.push((name, Zeroizing::new(data.into())));
     }
-    if files.is_empty() {
+    if raw_files.is_empty() {
         return Err(HttpError::bad("缺少上传文件字段 file"));
     }
-    Ok(files)
+
+    let mut safe_paths = Vec::with_capacity(raw_files.len());
+    for (idx, (fallback_name, _)) in raw_files.iter().enumerate() {
+        let chosen = explicit_paths
+            .as_ref()
+            .and_then(|v| v.get(idx))
+            .map(String::as_str)
+            .filter(|s| !s.trim().is_empty())
+            .unwrap_or(fallback_name.as_str());
+        safe_paths.push(sanitize_rel_path(chosen)?);
+    }
+    strip_shared_root_folder(&mut safe_paths);
+
+    let mut seen = HashSet::new();
+    let mut out = Vec::with_capacity(raw_files.len());
+    for ((_, bytes), rel) in raw_files.into_iter().zip(safe_paths) {
+        if !seen.insert(rel.as_str().to_ascii_lowercase()) {
+            return Err(HttpError::bad(&format!("上传文件存在同名冲突：{rel}")));
+        }
+        out.push((rel, bytes));
+    }
+    Ok(out)
+}
+
+fn decode_uri_rel(base_dir: &str, raw_uri: &str) -> Option<SafeRelPath> {
+    if raw_uri.is_empty() || raw_uri.starts_with("data:") || raw_uri.contains("://") {
+        return None;
+    }
+    let clean = raw_uri.split(['?', '#']).next().unwrap_or(raw_uri);
+    let combined = if base_dir.is_empty() {
+        clean.to_owned()
+    } else {
+        format!("{base_dir}/{clean}")
+    };
+    sanitize_rel_path(&combined).ok()
+}
+
+fn collect_gltf_uris(primary_rel: &str, data: &[u8]) -> Vec<SafeRelPath> {
+    let Ok(doc) = serde_json::from_slice::<Value>(data) else {
+        return Vec::new();
+    };
+    let base_dir = primary_rel.rsplit_once('/').map_or("", |(d, _)| d);
+    let mut out = Vec::new();
+    for key in ["buffers", "images"] {
+        let Some(arr) = doc.get(key).and_then(Value::as_array) else {
+            continue;
+        };
+        for item in arr {
+            if let Some(uri) = item.get("uri").and_then(Value::as_str)
+                && let Some(rel) = decode_uri_rel(base_dir, uri)
+                && !out.contains(&rel)
+            {
+                out.push(rel);
+            }
+        }
+    }
+    out
+}
+
+/// 当用户通过多选框平铺传入 `scene.gltf` 与 `cover.png`，而 `.gltf` 内声明为 `textures/cover.png` 时，自动对齐唯一同名文件的包内相对子路径。
+fn align_flat_companions_to_gltf_uris(files: &mut [UploadedFile], primary_idx: usize) {
+    let primary_path = files[primary_idx].0.as_str().to_owned();
+    if file_ext_lower(&primary_path) != "gltf" {
+        return;
+    }
+    let wanted = collect_gltf_uris(&primary_path, files[primary_idx].1.as_slice());
+    for target_rel in wanted {
+        if !target_rel.as_str().contains('/') {
+            continue;
+        }
+        let already_present = files
+            .iter()
+            .any(|(p, _)| p.as_str().eq_ignore_ascii_case(target_rel.as_str()));
+        if already_present {
+            continue;
+        }
+        let Some((_, base_name)) = target_rel.as_str().rsplit_once('/') else {
+            continue;
+        };
+        let candidates: Vec<usize> = files
+            .iter()
+            .enumerate()
+            .filter(|(idx, (p, _))| {
+                *idx != primary_idx
+                    && !p.as_str().contains('/')
+                    && p.as_str().eq_ignore_ascii_case(base_name)
+            })
+            .map(|(idx, _)| idx)
+            .collect();
+        if let [only_idx] = candidates.as_slice() {
+            files[*only_idx].0 = target_rel;
+        }
+    }
 }
 
 fn select_primary_file(files: &[UploadedFile]) -> HttpResult<(usize, OnboardKind)> {
     let mut best: Option<(usize, OnboardKind, u8)> = None;
-    for (idx, (name, _)) in files.iter().enumerate() {
-        let ext = file_ext_lower(name);
+    for (idx, (rel, _)) in files.iter().enumerate() {
+        let ext = file_ext_lower(rel.as_str());
         if !is_companion_ext(&ext) {
             return Err(HttpError::bad(&format!(
-                "暂不支持该原始文件扩展名（{name}），请拖入 3D/音视频/图像/代码/文档或分享包"
+                "暂不支持该原始文件扩展名（{rel}），请拖入 3D/音视频/图像/代码/文档或分享包"
             )));
         }
-        if let Some((kind, rank)) = classify_ext(&ext)
-            && best.is_none_or(|(_, _, prev_rank)| rank < prev_rank)
-        {
-            best = Some((idx, kind, rank));
+        // Prefer shallowest primary candidate of the highest priority rank.
+        let depth = rel.as_str().matches('/').count();
+        if let Some((kind, rank)) = classify_ext(&ext) {
+            let take = match best {
+                None => true,
+                Some((prev_idx, _, prev_rank)) => {
+                    let prev_depth = files[prev_idx].0.as_str().matches('/').count();
+                    (rank, depth) < (prev_rank, prev_depth)
+                }
+            };
+            if take {
+                best = Some((idx, kind, rank));
+            }
         }
     }
     best.map(|(idx, kind, _)| (idx, kind)).ok_or_else(|| {
@@ -576,7 +777,7 @@ fn select_primary_file(files: &[UploadedFile]) -> HttpResult<(usize, OnboardKind
     })
 }
 
-/// 将上传文件写入会话载荷区：所有脚本/配置/文本均通过内存 stdin 扫描并直接落盘脱敏版本，严禁明文密钥落盘。
+/// 将上传文件写入会话载荷区：保留包内相对目录层级，所有文本/源码走内存 stdin 扫描脱敏落盘。
 fn stage_session_files(
     probes: &Path,
     payload_dir: &Path,
@@ -587,15 +788,21 @@ fn stage_session_files(
     let inspector = probes.join("inspect_code_ast.py");
     let mut primary_code_spec = None;
     let mut extra_findings = Vec::new();
-    for (idx, (name, bytes)) in files.iter().enumerate() {
-        let ext = file_ext_lower(name);
-        let dest = payload_dir.join(name);
-        if needs_memory_sanitization(&ext) {
+    for (idx, (rel, bytes)) in files.iter().enumerate() {
+        let rel_str = rel.as_str();
+        let ext = file_ext_lower(rel_str);
+        let dest = payload_dir.join(rel_str);
+        if let Some(parent) = dest.parent() {
+            fs::create_dir_all(parent).map_err(anyhow::Error::from)?;
+        }
+        if needs_memory_sanitization(&ext)
+            && !(ext == "json" && files.len() > 1 && idx != primary_idx)
+        {
             let spec = run_python_script(
                 &inspector,
                 &[
                     OsStr::new("--stdin-name"),
-                    OsStr::new(name),
+                    OsStr::new(rel_str),
                     OsStr::new("--strip-to"),
                     dest.as_os_str(),
                 ],
@@ -607,6 +814,19 @@ fn stage_session_files(
             } else {
                 extra_findings.extend(extract_findings(&spec));
             }
+        } else if needs_memory_sanitization(&ext) {
+            let spec = run_python_script(
+                &inspector,
+                &[
+                    OsStr::new("--stdin-name"),
+                    OsStr::new(rel_str),
+                    OsStr::new("--strip-to"),
+                    dest.as_os_str(),
+                ],
+                Some(bytes.as_slice()),
+            )
+            .map_err(|e| HttpError::bad(&e))?;
+            extra_findings.extend(extract_findings(&spec));
         } else {
             fs::write(&dest, bytes.as_slice()).map_err(anyhow::Error::from)?;
         }
@@ -668,20 +888,22 @@ fn read_doc_headline(path: &Path) -> Option<String> {
 fn build_probe_report(
     home: &Path,
     session_id: String,
-    files: &[UploadedFile],
+    mut files: Vec<UploadedFile>,
 ) -> Result<OnboardProbeReport, HttpError> {
-    let (primary_idx, kind) = select_primary_file(files)?;
-    let file_name = files[primary_idx].0.clone();
+    let (primary_idx, kind) = select_primary_file(&files)?;
+    align_flat_companions_to_gltf_uris(&mut files, primary_idx);
+
+    let file_name = files[primary_idx].0.as_str().to_owned();
     let ext = file_ext_lower(&file_name);
     let companion_files: Vec<String> = files
         .iter()
         .enumerate()
         .filter(|(i, _)| *i != primary_idx)
-        .map(|(_, (n, _))| n.clone())
+        .map(|(_, (rel, _))| rel.as_str().to_owned())
         .collect();
     let total_bytes: u64 = files.iter().map(|(_, b)| b.len() as u64).sum();
 
-    cleanup_stale(home, Duration::from_secs(900));
+    cleanup_stale(home, Duration::from_secs(1800));
     let onboard_base = home.join("tmp").join("onboard");
     fs::create_dir_all(&onboard_base).map_err(anyhow::Error::from)?;
     let root = onboard_base.join(&session_id);
@@ -695,7 +917,7 @@ fn build_probe_report(
         .map_err(anyhow::Error::from)?;
 
     let (primary_code_spec, extra_findings) =
-        stage_session_files(&probes, &payload_dir, files, primary_idx)?;
+        stage_session_files(&probes, &payload_dir, &files, primary_idx)?;
     let primary_staged = payload_dir.join(&file_name);
 
     let conn = db::open_in(home).map_err(anyhow::Error::from)?;
@@ -760,10 +982,11 @@ fn build_probe_report(
         OnboardKind::Code => {
             modality = Modality::Code;
             let spec = primary_code_spec.ok_or_else(|| HttpError::bad("源码静态分析结果缺失"))?;
-            let (mut primary_findings, auth, driver) = parse_code_fields(&spec, &ext);
+            let (mut primary_findings, primary_provider, driver) = parse_code_fields(&spec, &ext);
             primary_findings.extend(secret_findings);
             secret_findings = primary_findings;
-            suggested_auth = auth;
+            suggested_auth =
+                synthesize_auth_from_findings(&secret_findings, primary_provider.as_deref());
             suggested_driver = driver;
             if !secret_findings.is_empty() {
                 role = AssetRole::Generator;
@@ -840,7 +1063,7 @@ async fn probe(State(state): State<AppState>, form: Multipart) -> HttpResult<imp
     let files = read_uploaded_files(form).await?;
     let session_id = new_session_id()?;
     let home = state.home().to_owned();
-    let report = tokio::task::spawn_blocking(move || build_probe_report(&home, session_id, &files))
+    let report = tokio::task::spawn_blocking(move || build_probe_report(&home, session_id, files))
         .await
         .map_err(anyhow::Error::from)??;
     Ok(Json(report))
@@ -990,7 +1213,6 @@ fn desired_connector_auth(meta: &SessionMeta, req: &OnboardCommitRequest) -> Opt
     })
 }
 
-/// 优先无损复用同名凭据服务（保留其原有字段、握手配置与已验证状态）；字段冲突时拒绝隐式覆盖。
 fn reconcile_provider(vault: &Vault, auth: &Auth, req: &OnboardCommitRequest) -> HttpResult<()> {
     let needed: Vec<String> = auth.env_map.keys().cloned().collect();
     if needed.is_empty() {
@@ -1019,8 +1241,7 @@ fn reconcile_provider(vault: &Vault, auth: &Auth, req: &OnboardCommitRequest) ->
         return Ok(());
     };
 
-    let all_covered = needed.iter().all(|f| prev.fields.contains(f));
-    if all_covered {
+    if needed.iter().all(|f| prev.fields.contains(f)) {
         return Ok(());
     }
     if !req.overwrite_provider {
@@ -1098,15 +1319,19 @@ fn stage_payload_files(
     }
 
     let mut manifest_files = Vec::with_capacity(all_names.len());
-    for name in all_names {
-        let src = payload_dir.join(name);
-        let dst = files_dir.join(name);
+    for rel_name in all_names {
+        let src = payload_dir.join(rel_name);
+        let dst = files_dir.join(rel_name);
+        if let Some(parent) = dst.parent() {
+            fs::create_dir_all(parent).map_err(anyhow::Error::from)?;
+        }
         fs::copy(&src, &dst).map_err(anyhow::Error::from)?;
         let mut hasher = blake3::Hasher::new();
         let mut reader = fs::File::open(&dst).map_err(anyhow::Error::from)?;
         io::copy(&mut reader, &mut hasher).map_err(anyhow::Error::from)?;
         manifest_files.push(AssetFile {
-            path: SafeRelPath::try_from(format!("files/{name}")).map_err(anyhow::Error::from)?,
+            path: SafeRelPath::try_from(format!("files/{rel_name}"))
+                .map_err(anyhow::Error::from)?,
             blake3: hasher.finalize().to_hex().to_string(),
         });
     }

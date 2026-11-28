@@ -328,7 +328,7 @@ CREATE TABLE IF NOT EXISTS credential_providers (
 
 在 `zornu-types` 中以 `#[serde(tag = "kind", rename_all = "snake_case")]` 强类型枚举统一建模，消除松散字段校验：
 
-* **`Spatial2d`**（适用于 `image` 及暂停 `video` 帧）包含可选视频定位 `video_frame: Option<{ frame: u32, time_sec: f64 }>`，以及几何形状 `shape`（`Pin { x, y }` | `Rect { x, y, w, h }` | `Arrow { x1, y1, x2, y2 }` | `Pen { points: Vec<[NormalizedCoord; 2]> }` | `Eyedropper { x, y, hex: HexColor, luminance_pct: u8 }` | `Ruler { x1, y1, x2, y2, pixel_len: u32, frame_ratio_pct: f32 }`）。二维坐标与宽高均在 `[0, 1]` 内，画笔至少含 1 点，拾色采用 `#RRGGBB` 且明度在 `0..=100` 内。
+* **`Spatial2d`**（适用于 `image` 及暂停 `video` 帧）包含可选视频定位 `video_frame: Option<{ frame?: u32, time_sec: f64 }>`，以及几何形状 `shape`（`Pin { x, y }` | `Rect { x, y, w, h }` | `Arrow { x1, y1, x2, y2 }` | `Pen { points: Vec<[NormalizedCoord; 2]> }` | `Eyedropper { x, y, hex: HexColor, luminance_pct: u8 }` | `Ruler { x1, y1, x2, y2, pixel_len: u32, frame_ratio_pct: f32 }`）。二维坐标与宽高均在 `[0, 1]` 内，画笔至少含 1 点，拾色采用 `#RRGGBB` 且明度在 `0..=100` 内。
 * **`VideoRange`**：`{ start_sec: f64, end_sec: f64, start_frame: u32, end_frame: u32 }`（要求 `0 <= start_sec <= end_sec` 且 `start_frame <= end_frame`）。
 * **`AudioRange`**：`{ start_sec: f64, end_sec: f64 }`（要求 `0 <= start_sec <= end_sec`）。
 * **`Surface3d`**：`{ mesh_name: String, local_xyz: [f64; 3], world_xyz: [f64; 3], normal: [f64; 3], camera_orbit: [f64; 2] }`（`mesh_name` 非空白）。

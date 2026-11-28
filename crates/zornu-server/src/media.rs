@@ -16,7 +16,7 @@ use serde_json::Value;
 use tokio::io::{AsyncReadExt, AsyncSeekExt};
 use zornu_types::{MediaProbe, SafeRelPath};
 
-const MAX_FRAME_PTS: usize = 120_000;
+const MAX_FRAME_PTS: usize = 500_000;
 
 const PRIORITY_PREVIEWS: &[&str] = &[
     "cover.png",
@@ -124,6 +124,63 @@ fn child_boxes(buf: &[u8]) -> Vec<([u8; 4], &[u8])> {
     out
 }
 
+fn parse_mvhd_scale(payload: &[u8]) -> Option<u32> {
+    let version = *payload.first()?;
+    let bytes = if version == 1 {
+        payload.get(20..24)?
+    } else {
+        payload.get(12..16)?
+    };
+    let scale = u32::from_be_bytes(bytes.try_into().ok()?);
+    (scale > 0).then_some(scale)
+}
+
+#[derive(Clone, Copy)]
+struct ElstEntry {
+    segment_dur: u64,
+    media_time: i64,
+}
+
+fn parse_elst(payload: &[u8]) -> Option<Vec<ElstEntry>> {
+    if payload.len() < 8 {
+        return None;
+    }
+    let version = payload[0];
+    let count = u32::from_be_bytes(payload[4..8].try_into().ok()?) as usize;
+    let stride = if version == 1 { 20usize } else { 12usize };
+    let body = payload.get(8..8 + count.checked_mul(stride)?)?;
+    let mut out = Vec::with_capacity(count.min(64));
+    for chunk in body.chunks_exact(stride) {
+        let (segment_dur, media_time) = if version == 1 {
+            (
+                u64::from_be_bytes(chunk[0..8].try_into().ok()?),
+                i64::from_be_bytes(chunk[8..16].try_into().ok()?),
+            )
+        } else {
+            (
+                u64::from(u32::from_be_bytes(chunk[0..4].try_into().ok()?)),
+                i64::from(i32::from_be_bytes(chunk[4..8].try_into().ok()?)),
+            )
+        };
+        out.push(ElstEntry {
+            segment_dur,
+            media_time,
+        });
+    }
+    (!out.is_empty()).then_some(out)
+}
+
+fn parse_edts(edts: &[u8]) -> Option<Vec<ElstEntry>> {
+    for (kind, body) in child_boxes(edts) {
+        if &kind == b"elst"
+            && let Some(entries) = parse_elst(body)
+        {
+            return Some(entries);
+        }
+    }
+    None
+}
+
 fn parse_tkhd(payload: &[u8]) -> Option<(u32, u32)> {
     let version = *payload.first()?;
     let offset = if version == 1 { 88 } else { 76 };
@@ -186,19 +243,73 @@ fn parse_ctts_runs(payload: &[u8]) -> Option<Vec<(u32, i64)>> {
     Some(runs)
 }
 
+struct Mp4Timeline {
+    presented_samples: u64,
+    duration_sec: Option<f64>,
+    frame_pts: Vec<f64>,
+}
+
+fn apply_elst_to_pts(
+    pts_ticks: &[i64],
+    track_scale: u32,
+    movie_scale: u32,
+    edits: &[ElstEntry],
+) -> Mp4Timeline {
+    let inv_track = 1.0 / f64::from(track_scale);
+    let mut cursor_sec = 0.0f64;
+    let mut frame_pts = Vec::with_capacity(pts_ticks.len());
+    for edit in edits {
+        let seg_sec = (edit.segment_dur > 0 && movie_scale > 0)
+            .then(|| (edit.segment_dur as f64) / f64::from(movie_scale));
+        if edit.media_time < 0 {
+            if let Some(delay) = seg_sec {
+                cursor_sec += delay;
+            }
+            continue;
+        }
+        let end_tick = seg_sec.map(|s| (edit.media_time as f64) + s * f64::from(track_scale));
+        for &t in pts_ticks {
+            if t >= edit.media_time && end_tick.is_none_or(|end| (t as f64) < end - 1e-3) {
+                let rel = ((t - edit.media_time) as f64) * inv_track;
+                frame_pts.push(round6((cursor_sec + rel).max(0.0)));
+            }
+        }
+        if let Some(len) = seg_sec {
+            cursor_sec += len;
+        }
+    }
+    let count = frame_pts.len() as u64;
+    let dur = (cursor_sec > 0.0).then(|| round4(cursor_sec));
+    Mp4Timeline {
+        presented_samples: count,
+        duration_sec: dur,
+        frame_pts,
+    }
+}
+
 fn build_mp4_timeline(
     scale: u32,
+    mdhd_dur: u64,
+    movie_scale: Option<u32>,
     stts: &[(u32, u32)],
     ctts: Option<&[(u32, i64)]>,
-) -> (u64, u64, Vec<f64>) {
+    edits: Option<&[ElstEntry]>,
+) -> Mp4Timeline {
     let mut samples = 0u64;
-    let mut ticks = 0u64;
+    let mut stts_ticks = 0u64;
     for &(n, dt) in stts {
         samples = samples.saturating_add(u64::from(n));
-        ticks = ticks.saturating_add(u64::from(n).saturating_mul(u64::from(dt)));
+        stts_ticks = stts_ticks.saturating_add(u64::from(n).saturating_mul(u64::from(dt)));
     }
+    let raw_ticks = if stts_ticks > 0 { stts_ticks } else { mdhd_dur };
+    let fallback_dur =
+        (scale > 0 && raw_ticks > 0).then(|| round4(raw_ticks as f64 / f64::from(scale)));
     if scale == 0 || samples == 0 || samples > MAX_FRAME_PTS as u64 {
-        return (samples, ticks, Vec::new());
+        return Mp4Timeline {
+            presented_samples: samples,
+            duration_sec: fallback_dur,
+            frame_pts: Vec::new(),
+        };
     }
     let mut pts_ticks = Vec::with_capacity(samples as usize);
     let mut ctts_iter = ctts
@@ -214,13 +325,30 @@ fn build_mp4_timeline(
         }
     }
     pts_ticks.sort_unstable();
+
+    if let Some(elst) = edits.filter(|e| !e.is_empty()) {
+        let m_scale = movie_scale.unwrap_or(scale);
+        let edited = apply_elst_to_pts(&pts_ticks, scale, m_scale, elst);
+        if edited.presented_samples > 0 {
+            return Mp4Timeline {
+                presented_samples: edited.presented_samples,
+                duration_sec: edited.duration_sec.or(fallback_dur),
+                frame_pts: edited.frame_pts,
+            };
+        }
+    }
+
     let origin = pts_ticks.first().copied().unwrap_or(0);
     let inv = 1.0 / f64::from(scale);
     let frame_pts = pts_ticks
         .into_iter()
         .map(|t| round6((t.saturating_sub(origin).max(0) as f64) * inv))
         .collect();
-    (samples, ticks, frame_pts)
+    Mp4Timeline {
+        presented_samples: samples,
+        duration_sec: fallback_dur,
+        frame_pts,
+    }
 }
 
 struct StblTimings {
@@ -241,12 +369,15 @@ fn parse_stbl_timings(stbl: &[u8]) -> StblTimings {
     StblTimings { stts, ctts }
 }
 
-fn parse_trak(trak: &[u8]) -> Option<MediaProbe> {
+fn parse_trak(trak: &[u8], movie_scale: Option<u32>) -> Option<MediaProbe> {
     let mut dims = None;
     let mut mdia_slice = None;
+    let mut edits = None;
     for (kind, body) in child_boxes(trak) {
         if &kind == b"tkhd" {
             dims = parse_tkhd(body);
+        } else if &kind == b"edts" {
+            edits = parse_edts(body);
         } else if &kind == b"mdia" {
             mdia_slice = Some(body);
         }
@@ -275,26 +406,29 @@ fn parse_trak(trak: &[u8]) -> Option<MediaProbe> {
         return None;
     }
     let (scale, mdhd_dur) = scale_dur.unwrap_or((0, 0));
-    let (samples, stts_ticks, frame_pts) = build_mp4_timeline(
+    let timeline = build_mp4_timeline(
         scale,
+        mdhd_dur,
+        movie_scale,
         stts_runs.as_deref().unwrap_or(&[]),
         ctts_runs.as_deref(),
+        edits.as_deref(),
     );
-    let ticks = if stts_ticks > 0 { stts_ticks } else { mdhd_dur };
-    let fps = (scale > 0 && samples > 0 && ticks > 0)
-        .then(|| round4((samples as f64 * f64::from(scale)) / ticks as f64));
-    let duration_sec = (scale > 0 && ticks > 0).then(|| round4(ticks as f64 / f64::from(scale)));
+    let fps = match (timeline.presented_samples, timeline.duration_sec) {
+        (n, Some(dur)) if n > 0 && dur > 0.0 => Some(round4((n as f64) / dur)),
+        _ => None,
+    };
     Some(MediaProbe {
         fps,
-        duration_sec,
+        duration_sec: timeline.duration_sec,
         width: dims.map(|d| d.0),
         height: dims.map(|d| d.1),
-        frame_pts,
+        frame_pts: timeline.frame_pts,
     })
 }
 
 pub(crate) fn probe_mp4_reader(file: &mut std::fs::File) -> Option<MediaProbe> {
-    const MAX_MOOV: u64 = 32 * 1024 * 1024;
+    const MAX_MOOV: u64 = 64 * 1024 * 1024;
     let len = file.metadata().ok()?.len();
     file.seek(SeekFrom::Start(0)).ok()?;
     let mut pos = 0u64;
@@ -324,9 +458,14 @@ pub(crate) fn probe_mp4_reader(file: &mut std::fs::File) -> Option<MediaProbe> {
             }
             let mut moov = vec![0u8; payload_len as usize];
             file.read_exact(&mut moov).ok()?;
-            for (tk, tbody) in child_boxes(&moov) {
+            let boxes = child_boxes(&moov);
+            let movie_scale = boxes
+                .iter()
+                .find(|(k, _)| k == b"mvhd")
+                .and_then(|(_, b)| parse_mvhd_scale(b));
+            for (tk, tbody) in boxes {
                 if &tk == b"trak"
-                    && let Some(found) = parse_trak(tbody)
+                    && let Some(found) = parse_trak(tbody, movie_scale)
                 {
                     return Some(found);
                 }
@@ -373,6 +512,56 @@ fn ebml_vint_size(buf: &[u8]) -> Option<(Option<usize>, usize)> {
     } else {
         usize::try_from(val).ok().map(|v| (Some(v), width))
     }
+}
+
+fn read_ebml_hdr_from_file(file: &mut std::fs::File, limit: u64) -> Option<(u32, u64, u64)> {
+    let start = file.stream_position().ok()?;
+    if start >= limit {
+        return None;
+    }
+    let mut b0 = [0u8; 1];
+    file.read_exact(&mut b0).ok()?;
+    let id_w = (b0[0].leading_zeros() as usize) + 1;
+    if id_w > 4 || start + (id_w as u64) > limit {
+        return None;
+    }
+    let mut id = u32::from(b0[0]);
+    if id_w > 1 {
+        let mut rest = [0u8; 3];
+        file.read_exact(&mut rest[..id_w - 1]).ok()?;
+        for &b in &rest[..id_w - 1] {
+            id = (id << 8) | u32::from(b);
+        }
+    }
+
+    let mut s0 = [0u8; 1];
+    file.read_exact(&mut s0).ok()?;
+    let sz_w = (s0[0].leading_zeros() as usize) + 1;
+    let body_pos = start + (id_w as u64) + (sz_w as u64);
+    if sz_w > 8 || body_pos > limit {
+        return None;
+    }
+    let mask = if sz_w == 8 {
+        0u8
+    } else {
+        (1u8 << (8 - sz_w)) - 1
+    };
+    let mut sz = u64::from(s0[0] & mask);
+    let mut all_ones = (s0[0] & mask) == mask;
+    if sz_w > 1 {
+        let mut srest = [0u8; 7];
+        file.read_exact(&mut srest[..sz_w - 1]).ok()?;
+        for &b in &srest[..sz_w - 1] {
+            sz = (sz << 8) | u64::from(b);
+            all_ones &= b == 0xFF;
+        }
+    }
+    let body_len = if all_ones {
+        limit - body_pos
+    } else {
+        sz.min(limit - body_pos)
+    };
+    Some((id, body_pos, body_len))
 }
 
 fn next_ebml_elem(buf: &[u8]) -> Option<(u32, &[u8], &[u8])> {
@@ -479,12 +668,29 @@ fn parse_ebml_block_group(mut gbuf: &[u8], video_track: u64) -> Option<i16> {
     None
 }
 
-fn parse_ebml_cluster(mut buf: &[u8], video_track: u64, out_ticks: &mut Vec<i64>) {
+struct EbmlFrames {
+    ticks: Vec<i64>,
+    total_count: u64,
+    overflowed: bool,
+}
+
+impl EbmlFrames {
+    fn record(&mut self, tick: i64) {
+        self.total_count = self.total_count.saturating_add(1);
+        if !self.overflowed {
+            if self.ticks.len() < MAX_FRAME_PTS {
+                self.ticks.push(tick);
+            } else {
+                self.overflowed = true;
+                self.ticks.clear();
+            }
+        }
+    }
+}
+
+fn parse_ebml_cluster(mut buf: &[u8], video_track: u64, frames: &mut EbmlFrames) {
     let mut cluster_tc = 0i64;
-    while out_ticks.len() < MAX_FRAME_PTS {
-        let Some((id, body, rest)) = next_ebml_elem(buf) else {
-            break;
-        };
+    while let Some((id, body, rest)) = next_ebml_elem(buf) {
         buf = rest;
         match id {
             0xE7 => {
@@ -494,12 +700,12 @@ fn parse_ebml_cluster(mut buf: &[u8], video_track: u64, out_ticks: &mut Vec<i64>
             }
             0xA3 => {
                 if let Some(rel) = parse_ebml_block_rel_tc(body, video_track) {
-                    out_ticks.push(cluster_tc.saturating_add(i64::from(rel)));
+                    frames.record(cluster_tc.saturating_add(i64::from(rel)));
                 }
             }
             0xA0 => {
                 if let Some(rel) = parse_ebml_block_group(body, video_track) {
-                    out_ticks.push(cluster_tc.saturating_add(i64::from(rel)));
+                    frames.record(cluster_tc.saturating_add(i64::from(rel)));
                 }
             }
             _ => {}
@@ -527,18 +733,24 @@ fn finalize_ebml_probe(
     tr: EbmlTrackMeta,
     scale_ns: u64,
     dur_ticks: Option<f64>,
-    mut frame_ticks: Vec<i64>,
+    mut frames: EbmlFrames,
 ) -> MediaProbe {
-    frame_ticks.sort_unstable();
-    frame_ticks.dedup();
-    let origin = frame_ticks.first().copied().unwrap_or(0).min(0);
     let tick_sec = (scale_ns as f64) / 1_000_000_000.0;
-    let frame_pts: Vec<f64> = frame_ticks
-        .iter()
-        .map(|&t| round6(((t - origin).max(0) as f64) * tick_sec))
-        .collect();
-
     let default_step = tr.default_dur_ns.map(|ns| (ns as f64) / 1_000_000_000.0);
+
+    let frame_pts: Vec<f64> = if frames.overflowed {
+        Vec::new()
+    } else {
+        frames.ticks.sort_unstable();
+        frames.ticks.dedup();
+        let origin = frames.ticks.first().copied().unwrap_or(0).min(0);
+        frames
+            .ticks
+            .iter()
+            .map(|&t| round6(((t - origin).max(0) as f64) * tick_sec))
+            .collect()
+    };
+
     let inferred_tail = if frame_pts.len() >= 2 {
         let last = frame_pts[frame_pts.len() - 1];
         let avg_gap = (last - frame_pts[0]) / ((frame_pts.len() - 1) as f64);
@@ -554,7 +766,12 @@ fn finalize_ebml_probe(
         .or(inferred_tail)
         .filter(|d| d.is_finite() && *d > 0.0)
         .map(round4);
-    let fps = match (frame_pts.len(), duration_sec, default_step) {
+    let sample_count = if frames.overflowed {
+        frames.total_count as usize
+    } else {
+        frame_pts.len()
+    };
+    let fps = match (sample_count, duration_sec, default_step) {
         (n, Some(dur), _) if n > 0 && dur > 0.0 => Some(round4((n as f64) / dur)),
         (_, _, Some(step)) if step > 0.0 => Some(round4(1.0 / step)),
         _ => None,
@@ -568,10 +785,10 @@ fn finalize_ebml_probe(
     }
 }
 
-/// 原生解析 WebM / Matroska 容器：无需 ffprobe 即可提取分辨率、时长、平均帧率与逐帧 PTS。
+/// 流式解析 WebM / Matroska 容器：不受文件总大小限制，超出帧表上限时平滑回退到帧率而非截断帧表。
 pub(crate) fn probe_ebml_reader(file: &mut std::fs::File) -> Option<MediaProbe> {
-    const MAX_EBML_READ: usize = 64 * 1024 * 1024;
-    let total_len = usize::try_from(file.metadata().ok()?.len()).unwrap_or(MAX_EBML_READ);
+    const MAX_ATOM_BYTES: u64 = 32 * 1024 * 1024;
+    let total_len = file.metadata().ok()?.len();
     if total_len < 16 {
         return None;
     }
@@ -582,49 +799,62 @@ pub(crate) fn probe_ebml_reader(file: &mut std::fs::File) -> Option<MediaProbe> 
         return None;
     }
     file.seek(SeekFrom::Start(0)).ok()?;
-    let mut data = vec![0u8; total_len.min(MAX_EBML_READ)];
-    file.read_exact(&mut data).ok()?;
 
-    let mut cur: &[u8] = &data;
-    let mut segment: Option<&[u8]> = None;
-    while let Some((id, body, rest)) = next_ebml_elem(cur) {
+    let mut seg_bounds: Option<(u64, u64)> = None;
+    while let Some((id, body_pos, body_len)) = read_ebml_hdr_from_file(file, total_len) {
         if id == 0x1853_8067 {
-            segment = Some(body);
+            seg_bounds = Some((body_pos, body_pos.saturating_add(body_len).min(total_len)));
             break;
         }
-        cur = rest;
+        file.seek(SeekFrom::Start(body_pos.saturating_add(body_len)))
+            .ok()?;
     }
 
-    let mut seg = segment?;
+    let (seg_start, seg_end) = seg_bounds?;
+    file.seek(SeekFrom::Start(seg_start)).ok()?;
+
     let mut scale_ns = 1_000_000u64;
     let mut dur_ticks = None;
     let mut track: Option<EbmlTrackMeta> = None;
-    let mut frame_ticks = Vec::new();
-    while let Some((id, body, rest)) = next_ebml_elem(seg) {
-        seg = rest;
-        match id {
-            0x1549_A966 => {
-                let (s, d) = parse_ebml_info(body);
-                scale_ns = s;
-                dur_ticks = d;
+    let mut frames = EbmlFrames {
+        ticks: Vec::new(),
+        total_count: 0,
+        overflowed: false,
+    };
+    let mut scratch = Vec::new();
+
+    while let Some((id, body_pos, body_len)) = read_ebml_hdr_from_file(file, seg_end) {
+        let next_pos = body_pos.saturating_add(body_len).min(seg_end);
+        let want_read =
+            matches!(id, 0x1549_A966 | 0x1654_AE6B | 0x1F43_B675) && body_len <= MAX_ATOM_BYTES;
+        if want_read && let Ok(n) = usize::try_from(body_len) {
+            scratch.resize(n, 0);
+            if file.read_exact(&mut scratch).is_err() {
+                break;
             }
-            0x1654_AE6B if track.is_none() => {
-                track = find_ebml_video_track(body);
-            }
-            0x1F43_B675 => {
-                if let Some(tr) = &track {
-                    parse_ebml_cluster(body, tr.track_num, &mut frame_ticks);
+            match id {
+                0x1549_A966 => {
+                    let (s, d) = parse_ebml_info(&scratch);
+                    scale_ns = s;
+                    dur_ticks = d;
                 }
+                0x1654_AE6B if track.is_none() => {
+                    track = find_ebml_video_track(&scratch);
+                }
+                0x1F43_B675 => {
+                    if let Some(tr) = track {
+                        parse_ebml_cluster(&scratch, tr.track_num, &mut frames);
+                    }
+                }
+                _ => {}
             }
-            _ => {}
+        }
+        if file.seek(SeekFrom::Start(next_pos)).is_err() {
+            break;
         }
     }
-    Some(finalize_ebml_probe(
-        track?,
-        scale_ns,
-        dur_ticks,
-        frame_ticks,
-    ))
+
+    Some(finalize_ebml_probe(track?, scale_ns, dur_ticks, frames))
 }
 
 fn find_ffprobe() -> Option<PathBuf> {
@@ -672,9 +902,11 @@ fn parse_ffprobe_packets(parsed: &Value) -> Vec<f64> {
     let Some(packets) = parsed.get("packets").and_then(Value::as_array) else {
         return Vec::new();
     };
+    if packets.len() > MAX_FRAME_PTS {
+        return Vec::new();
+    }
     let mut pts: Vec<f64> = packets
         .iter()
-        .take(MAX_FRAME_PTS)
         .filter_map(|p| p.get("pts_time").and_then(Value::as_str))
         .filter_map(|s| s.parse::<f64>().ok())
         .filter(|v| v.is_finite())
@@ -699,12 +931,13 @@ fn probe_with_ffprobe(target: &Path) -> Option<MediaProbe> {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
+    let limit_arg = format!("%+#{}", MAX_FRAME_PTS + 2);
     let out = cmd
         .args([
             "-v",
             "error",
             "-read_intervals",
-            "%+#120000",
+            &limit_arg,
             "-select_streams",
             "v:0",
             "-show_entries",

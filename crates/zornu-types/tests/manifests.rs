@@ -200,7 +200,7 @@ fn multimodal_feedback_anchors_round_trip_and_enforce_invariants() {
     let anchors = [
         FeedbackAnchor::Spatial2d {
             video_frame: Some(VideoFrameRef {
-                frame: 192,
+                frame: Some(192),
                 time_sec: 6.4,
             }),
             shape: Shape2d::Rect {
@@ -208,6 +208,16 @@ fn multimodal_feedback_anchors_round_trip_and_enforce_invariants() {
                 y: 0.18.try_into().unwrap(),
                 w: 1.0.try_into().unwrap(),
                 h: 0.12.try_into().unwrap(),
+            },
+        },
+        FeedbackAnchor::Spatial2d {
+            video_frame: Some(VideoFrameRef {
+                frame: None,
+                time_sec: 1.25,
+            }),
+            shape: Shape2d::Pin {
+                x: 0.5.try_into().unwrap(),
+                y: 0.5.try_into().unwrap(),
             },
         },
         FeedbackAnchor::Spatial2d {

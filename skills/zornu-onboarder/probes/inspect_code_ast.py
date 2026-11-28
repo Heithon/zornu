@@ -704,7 +704,7 @@ def main() -> int:
     try:
         mem_targets: list[tuple[Path | None, str, bytes | None]] = []
         if stdin_mode:
-            clean_name = Path(args.stdin_name).name or "script.py"
+            clean_name = args.stdin_name.replace("\\", "/").strip("/") or "script.py"
             mem_targets.append((None, clean_name, sys.stdin.buffer.read()))
         elif src is not None and src.is_file():
             mem_targets.append((src, src.name, None))
@@ -813,7 +813,7 @@ def main() -> int:
                 "env_map": env_map,
             }
 
-        target_name = (Path(args.stdin_name).name or "script.py") if stdin_mode else (src.name if src is not None else "")
+        target_name = (args.stdin_name.replace("\\", "/").strip("/") or "script.py") if stdin_mode else (src.name if src is not None else "")
         payload: dict[str, Any] = {
             "target": target_name,
             "is_directory": bool(src is not None and src.is_dir()),

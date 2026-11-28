@@ -59,7 +59,6 @@ impl AppState {
     pub fn local(home: PathBuf) -> Result<Self> {
         let _store = AssetStore::open_in(&home)?;
         let home = dunce::canonicalize(home)?;
-        onboard::cleanup_stale(&home, std::time::Duration::ZERO);
         Ok(Self {
             inner: Arc::new(Runtime {
                 vault: Vault::new(&home),
@@ -145,6 +144,7 @@ fn identify(state: &AppState, response: &mut axum::response::Response) {
 pub async fn serve(listener: TcpListener, home: PathBuf) -> Result<()> {
     let address = listener.local_addr()?;
     let state = AppState::local(home)?;
+    onboard::cleanup_stale(state.home(), std::time::Duration::from_secs(1800));
     let sender = state.inner.events.clone();
     let instance = discovery::Instance::register(state.home(), address)?;
     state.inner.address.set(address).expect("new service state");

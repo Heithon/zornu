@@ -1390,3 +1390,427 @@ async fn probes_vfr_mp4_native_webm_loose_gltf_and_cached_fbx_reorient() {
 
     service.abort();
 }
+
+fn trimmed_vfr_mp4_with_elst() -> Vec<u8> {
+    let ftyp = mp4_box(b"ftyp", b"isom\x00\x00\x02\x00isomiso2mp41");
+    let mut mvhd_body = vec![0u8; 96];
+    mvhd_body[12..16].copy_from_slice(&1000u32.to_be_bytes());
+    mvhd_body[16..20].copy_from_slice(&1500u32.to_be_bytes());
+    let mvhd = mp4_box(b"mvhd", &mvhd_body);
+
+    let mut tkhd_body = vec![0u8; 84];
+    tkhd_body[76..80].copy_from_slice(&(640u32 << 16).to_be_bytes());
+    tkhd_body[80..84].copy_from_slice(&(360u32 << 16).to_be_bytes());
+    let tkhd = mp4_box(b"tkhd", &tkhd_body);
+
+    // Edit list trims first 0.5s (media_time = 1500 ticks in track_scale=3000, segment_dur = 1500 in movie_scale=1000).
+    let mut elst_body = Vec::new();
+    elst_body.extend_from_slice(&0u32.to_be_bytes());
+    elst_body.extend_from_slice(&1u32.to_be_bytes());
+    elst_body.extend_from_slice(&1500u32.to_be_bytes());
+    elst_body.extend_from_slice(&1500i32.to_be_bytes());
+    elst_body.extend_from_slice(&1i16.to_be_bytes());
+    elst_body.extend_from_slice(&0i16.to_be_bytes());
+    let edts = mp4_box(b"edts", &mp4_box(b"elst", &elst_body));
+
+    let mut mdhd_body = vec![0u8; 24];
+    mdhd_body[12..16].copy_from_slice(&3000u32.to_be_bytes());
+    mdhd_body[16..20].copy_from_slice(&6000u32.to_be_bytes());
+    let mdhd = mp4_box(b"mdhd", &mdhd_body);
+
+    let mut hdlr_body = vec![0u8; 24];
+    hdlr_body[8..12].copy_from_slice(b"vide");
+    let hdlr = mp4_box(b"hdlr", &hdlr_body);
+
+    let mut stts_body = Vec::new();
+    stts_body.extend_from_slice(&0u32.to_be_bytes());
+    stts_body.extend_from_slice(&2u32.to_be_bytes());
+    stts_body.extend_from_slice(&10u32.to_be_bytes());
+    stts_body.extend_from_slice(&300u32.to_be_bytes());
+    stts_body.extend_from_slice(&30u32.to_be_bytes());
+    stts_body.extend_from_slice(&100u32.to_be_bytes());
+    let stts = mp4_box(b"stts", &stts_body);
+    let stbl = mp4_box(b"stbl", &stts);
+    let minf = mp4_box(b"minf", &stbl);
+
+    let mut mdia_children = Vec::new();
+    mdia_children.extend_from_slice(&mdhd);
+    mdia_children.extend_from_slice(&hdlr);
+    mdia_children.extend_from_slice(&minf);
+    let mdia = mp4_box(b"mdia", &mdia_children);
+
+    let mut trak_children = Vec::new();
+    trak_children.extend_from_slice(&tkhd);
+    trak_children.extend_from_slice(&edts);
+    trak_children.extend_from_slice(&mdia);
+    let trak = mp4_box(b"trak", &trak_children);
+
+    let mut moov_children = Vec::new();
+    moov_children.extend_from_slice(&mvhd);
+    moov_children.extend_from_slice(&trak);
+    let moov = mp4_box(b"moov", &moov_children);
+
+    let mut file = ftyp;
+    file.extend_from_slice(&moov);
+    file
+}
+
+fn ebml_elem_wide(id: &[u8], payload: &[u8]) -> Vec<u8> {
+    let mut out = Vec::from(id);
+    let len = payload.len() as u32;
+    out.push(0x10 | ((len >> 24) as u8 & 0x0F));
+    out.push((len >> 16) as u8);
+    out.push((len >> 8) as u8);
+    out.push(len as u8);
+    out.extend_from_slice(payload);
+    out
+}
+
+fn webm_with_frame_count(total_frames: usize) -> Vec<u8> {
+    let header = ebml_elem(
+        &[0x1A, 0x45, 0xDF, 0xA3],
+        &ebml_elem(&[0x42, 0x82], b"webm"),
+    );
+    let dur_ms = total_frames as f64 * 10.0;
+    let mut info_body = ebml_elem(&[0x2A, 0xD7, 0xB1], &1_000_000u32.to_be_bytes()[1..]);
+    info_body.extend_from_slice(&ebml_elem(&[0x44, 0x89], &dur_ms.to_be_bytes()));
+    let info = ebml_elem(&[0x15, 0x49, 0xA9, 0x66], &info_body);
+
+    let mut video_meta = ebml_elem(&[0xB0], &320u16.to_be_bytes());
+    video_meta.extend_from_slice(&ebml_elem(&[0xBA], &180u16.to_be_bytes()));
+    let mut track_entry = ebml_elem(&[0xD7], &[1]);
+    track_entry.extend_from_slice(&ebml_elem(&[0x83], &[1]));
+    track_entry.extend_from_slice(&ebml_elem(&[0xE0], &video_meta));
+    let tracks = ebml_elem(&[0x16, 0x54, 0xAE, 0x6B], &ebml_elem(&[0xAE], &track_entry));
+
+    let mut seg_body = info;
+    seg_body.extend_from_slice(&tracks);
+    let per_cluster = 1000usize;
+    let mut written = 0usize;
+    while written < total_frames {
+        let batch = (total_frames - written).min(per_cluster);
+        let base_ms = (written as u32) * 10;
+        let mut cluster_body = ebml_elem(&[0xE7], &base_ms.to_be_bytes());
+        for i in 0..batch {
+            let rel_ms = (i as i16) * 10;
+            let mut blk = vec![0x81];
+            blk.extend_from_slice(&rel_ms.to_be_bytes());
+            blk.extend_from_slice(&[0x80]);
+            cluster_body.extend_from_slice(&ebml_elem(&[0xA3], &blk));
+        }
+        seg_body.extend_from_slice(&ebml_elem_wide(&[0x1F, 0x43, 0xB6, 0x75], &cluster_body));
+        written += batch;
+    }
+
+    let mut out = header;
+    out.extend_from_slice(&ebml_elem_wide(&[0x18, 0x53, 0x80, 0x67], &seg_body));
+    out
+}
+
+#[tokio::test]
+async fn guards_concurrent_search_trimmed_vfr_long_webm_time_only_anchor_and_subdir_onboarding() {
+    let temp = tempdir().unwrap();
+    let home = temp.path().join("home");
+    let project = temp.path().join("edit_proj");
+    fs::create_dir_all(&home).unwrap();
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("trimmed.mp4"), trimmed_vfr_mp4_with_elst()).unwrap();
+    fs::write(
+        project.join("long120k.webm"),
+        webm_with_frame_count(120_120),
+    )
+    .unwrap();
+
+    // 120,120-frame WebM returns ALL 120,120 timestamps (never clamped at 119,999!).
+    let mut long_webm = std::fs::File::open(project.join("long120k.webm")).unwrap();
+    let long_probe = crate::media::probe_ebml_reader(&mut long_webm).unwrap();
+    assert_eq!(long_probe.frame_pts.len(), 120_120);
+    assert!((long_probe.frame_pts[120_119] - 1201.19).abs() < 1e-3);
+
+    // 500,005-frame WebM (> MAX_FRAME_PTS) drops `frame_pts` cleanly to avoid tail clamp/backjump.
+    fs::write(project.join("huge.webm"), webm_with_frame_count(500_005)).unwrap();
+    let mut huge_webm = std::fs::File::open(project.join("huge.webm")).unwrap();
+    let huge_probe = crate::media::probe_ebml_reader(&mut huge_webm).unwrap();
+    assert!(huge_probe.frame_pts.is_empty());
+    assert_eq!(huge_probe.fps, Some(100.0));
+
+    let state = AppState::local(home.clone()).unwrap();
+    let proj_dir = project.clone();
+    let (project_id, cp_id) = state
+        .with_store(move |s| {
+            let snap =
+                s.index_project(&proj_dir, Some("Trimmed Film"), Some(ProjectType::Video))?;
+            let cp = s.push_checkpoint(
+                &proj_dir,
+                "Trimmed CP",
+                "edit list + time-only anchor",
+                vec![zornu_types::DeliverableItem::Video {
+                    id: "trim_vid".into(),
+                    title: "Trimmed VFR".into(),
+                    path: "trimmed.mp4".parse().unwrap(),
+                    fps: None,
+                    duration_sec: None,
+                }],
+                None,
+            )?;
+            Ok((snap.manifest.project_id, cp.id.as_str().to_owned()))
+        })
+        .await
+        .unwrap();
+
+    let (addr, service) = host(state).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api");
+
+    // 1. Trimmed VFR MP4 (0.5s trimmed off start) maps t=1.0s to F#20 (not F#10!).
+    let trimmed_probe: zornu_types::MediaProbe = client
+        .get(format!(
+            "{base}/projects/{project_id}/media-probe/trimmed.mp4"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(trimmed_probe.duration_sec, Some(1.5));
+    assert_eq!(trimmed_probe.frame_pts.len(), 35);
+    assert!((trimmed_probe.frame_pts[20] - 1.0).abs() < 1e-4);
+
+    // 2. Time-only video_frame (`frame` omitted) persists `time_sec` in SQLite for seek-back!
+    let time_only_anchor =
+        br#"{"kind":"spatial2d","video_frame":{"time_sec":1.05},"shape":{"tool":"pin","x":0.4,"y":0.6}}"#;
+    let (fb_ct, fb_body) = multipart_body(&[
+        ("item_id", None, b"trim_vid"),
+        ("anchor_json", None, time_only_anchor),
+        ("note", None, "无帧率仍保留秒数".as_bytes()),
+    ]);
+    let saved_note: zornu_types::FeedbackNote = client
+        .post(format!(
+            "{base}/projects/{project_id}/checkpoints/{cp_id}/feedback"
+        ))
+        .header("content-type", fb_ct)
+        .body(fb_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    match saved_note.anchor {
+        zornu_types::FeedbackAnchor::Spatial2d { video_frame, .. } => {
+            let vf = video_frame.expect("video_frame persisted");
+            assert_eq!(vf.frame, None);
+            assert!((vf.time_sec - 1.05).abs() < 1e-6);
+        }
+        other => panic!("unexpected anchor: {other:?}"),
+    }
+
+    // 3. Multi-file glTF with `textures/cover.png` + concurrent `zornu search` (`AppState::local`) mid-wizard!
+    let (_, gltf_bin) = loose_gltf_and_bin();
+    let tex_gltf = serde_json::to_vec_pretty(&serde_json::json!({
+        "asset": {"version": "2.0"},
+        "scene": 0,
+        "scenes": [{"nodes": [0]}],
+        "nodes": [{"name": "TexturedDrone", "mesh": 0}],
+        "meshes": [{"name": "DroneMesh", "primitives": [{"attributes": {"POSITION": 0}, "indices": 1}]}],
+        "buffers": [{"uri": "geometry.bin", "byteLength": gltf_bin.len()}],
+        "images": [{"uri": "textures/cover.png"}],
+        "bufferViews": [
+            {"buffer": 0, "byteOffset": 0, "byteLength": 36},
+            {"buffer": 0, "byteOffset": 36, "byteLength": 6}
+        ],
+        "accessors": [
+            {"bufferView": 0, "componentType": 5126, "count": 3, "type": "VEC3"},
+            {"bufferView": 1, "componentType": 5123, "count": 3, "type": "SCALAR"}
+        ]
+    }))
+    .unwrap();
+    let tex_png = b"\x89PNG\r\n\x1a\nTEXTURE_DATA".to_vec();
+    let (tex_ct, tex_body) = multipart_body(&[
+        (
+            "paths",
+            None,
+            br#"["pkg_root/drone_tex.gltf","pkg_root/geometry.bin","pkg_root/textures/cover.png"]"#,
+        ),
+        ("file", Some("drone_tex.gltf"), tex_gltf.as_slice()),
+        ("file", Some("geometry.bin"), gltf_bin.as_slice()),
+        ("file", Some("cover.png"), tex_png.as_slice()),
+    ]);
+    let tex_probe: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", tex_ct)
+        .body(tex_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(tex_probe.file_name, "drone_tex.gltf");
+    assert!(
+        tex_probe
+            .companion_files
+            .contains(&"textures/cover.png".to_owned())
+    );
+
+    // Concurrent read-only CLI search (`AppState::local` + `mcp::call`) MUST NOT delete active onboarding session!
+    let cli_state = AppState::local(home.clone()).unwrap();
+    let search_call = zornu_types::ToolCall::Search(zornu_types::SearchRequest {
+        limit: Some(1),
+        ..Default::default()
+    });
+    crate::mcp::call(&cli_state, search_call).await.unwrap();
+
+    let tex_commit = client
+        .post(format!("{base}/onboarding/{}/commit", tex_probe.session_id))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "textured-drone",
+            "version": "1.0.0",
+            "name": "Textured Drone",
+            "role": "material",
+            "form": "solid",
+            "modality": "3d",
+            "category": "角色与物体",
+            "tags": [],
+            "summary": "subdir texture check",
+            "spatial_profile": tex_probe.spatial_profile,
+            "strip_secrets": false
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(tex_commit.status(), StatusCode::CREATED);
+
+    let fetched_tex = client
+        .get(format!(
+            "{base}/assets/textured-drone@1.0.0/files/files/textures/cover.png"
+        ))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .bytes()
+        .await
+        .unwrap();
+    assert_eq!(fetched_tex.as_ref(), tex_png.as_slice());
+
+    // Flat multi-select (no `paths` field) ALSO auto-aligns `cover.png` -> `textures/cover.png` from glTF URI!
+    let (flat_ct, flat_body) = multipart_body(&[
+        ("file", Some("drone_flat.gltf"), tex_gltf.as_slice()),
+        ("file", Some("geometry.bin"), gltf_bin.as_slice()),
+        ("file", Some("cover.png"), tex_png.as_slice()),
+    ]);
+    let flat_probe: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", flat_ct)
+        .body(flat_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert!(
+        flat_probe
+            .companion_files
+            .contains(&"textures/cover.png".to_owned())
+    );
+    client
+        .delete(format!("{base}/onboarding/{}", flat_probe.session_id))
+        .header("x-zornu-ui", "1")
+        .send()
+        .await
+        .unwrap();
+
+    // 4. Multi-file scripts where ONLY companion `lib/helper.py` holds a secret still populate connector `auth`!
+    let main_py = b"from lib.helper import run\nif __name__ == '__main__':\n    run()\n";
+    let helper_secret = format!("sk-{}", "CompanionOnlySecretKey1234567890AbCdEf");
+    let helper_py = format!(
+        "import os, pathlib\nSUNO_API_KEY = \"{helper_secret}\"\ndef run():\n    pathlib.Path(os.environ['ZORNU_OUTPUT_PATH']).write_text(SUNO_API_KEY)\n"
+    );
+    let (comp_ct, comp_body) = multipart_body(&[
+        ("paths", None, br#"["entry.py","lib/helper.py"]"#),
+        ("file", Some("entry.py"), main_py.as_slice()),
+        ("file", Some("helper.py"), helper_py.as_bytes()),
+    ]);
+    let comp_probe: zornu_types::OnboardProbeReport = client
+        .post(format!("{base}/onboarding/probe"))
+        .header("x-zornu-ui", "1")
+        .header("content-type", comp_ct)
+        .body(comp_body)
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(comp_probe.file_name, "entry.py");
+    assert_eq!(comp_probe.form, zornu_types::AssetForm::Connector);
+    let sa = comp_probe
+        .suggested_auth
+        .as_ref()
+        .expect("companion secret synthesizes suggested_auth");
+    assert_eq!(sa.provider, "suno");
+    assert_eq!(
+        sa.env_map.get("suno_api_key").map(String::as_str),
+        Some("ZORNU_CRED_SUNO_API_KEY")
+    );
+
+    let comp_commit = client
+        .post(format!(
+            "{base}/onboarding/{}/commit",
+            comp_probe.session_id
+        ))
+        .header("x-zornu-ui", "1")
+        .json(&serde_json::json!({
+            "id": "multi-py-conn",
+            "version": "1.0.0",
+            "name": "Multi Py Connector",
+            "role": "generator",
+            "form": "connector",
+            "modality": "code",
+            "category": "声音与文字",
+            "tags": [],
+            "summary": "companion secret connector",
+            "provider": "suno-multi",
+            "strip_secrets": true
+        }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(comp_commit.status(), StatusCode::CREATED);
+    let comp_manifest: zornu_types::AssetManifest = client
+        .get(format!("{base}/assets/multi-py-conn@1.0.0"))
+        .send()
+        .await
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let auth = comp_manifest
+        .auth
+        .expect("connector manifest must include auth mapping");
+    assert_eq!(auth.provider, "suno-multi");
+    assert_eq!(
+        auth.env_map.get("suno_api_key").map(String::as_str),
+        Some("ZORNU_CRED_SUNO_API_KEY")
+    );
+    assert!(!dir_contains_bytes(&home, helper_secret.as_bytes()));
+
+    service.abort();
+}

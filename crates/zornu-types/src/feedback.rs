@@ -79,7 +79,9 @@ mod stroke_points {
 
 #[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct VideoFrameRef {
-    pub frame: u32,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub frame: Option<u32>,
     #[serde(with = "non_neg_f64")]
     #[schemars(with = "f64", range(min = 0.0))]
     #[ts(as = "f64")]

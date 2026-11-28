@@ -278,4 +278,4 @@ current: string,
  */
 latest?: string | null, };
 
-export type VideoFrameRef = { frame: number, time_sec: number, };
+export type VideoFrameRef = { frame?: number | null, time_sec: number, };
