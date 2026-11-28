@@ -285,7 +285,7 @@ export function Stage2D({
     if (a.anchor.kind !== "spatial2d") return false;
     if (videoTimeSec === undefined) return true;
     if (videoTimeSec === null) return false;
-    if (videoFrame && a.anchor.video_frame) {
+    if (videoFrame?.frame != null && a.anchor.video_frame?.frame != null) {
       return Math.abs(a.anchor.video_frame.frame - videoFrame.frame) <= 4;
     }
     const anchorSec = a.anchor.video_frame?.time_sec ?? a.draft?.captureTimeSec;
@@ -421,6 +421,11 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
   const step = useCallback(
     (delta: number) => {
       if (framePts && framePts.length > 0 && frame !== null) {
+        const lastPts = framePts[framePts.length - 1] ?? 0;
+        if (delta > 0 && frame >= framePts.length - 1 && sec > lastPts + 0.05) {
+          goto(sec + (fps !== null ? 1 / fps : 0.04));
+          return;
+        }
         const nextIdx = Math.max(0, Math.min(framePts.length - 1, frame + delta));
         const nextPts = framePts[nextIdx] ?? 0;
         goto(nextPts + 1e-4);
@@ -533,8 +538,10 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
       },
     });
   };
-  const videoFrame: VideoFrameRef | null =
-    frame !== null ? { frame, time_sec: Math.round(sec * 1000) / 1000 } : null;
+  const videoFrame: VideoFrameRef = {
+    ...(frame !== null ? { frame } : {}),
+    time_sec: Math.round(sec * 1000) / 1000,
+  };
   const markers = own.flatMap((a) => {
     if (a.anchor.kind === "spatial2d") {
       const at = a.anchor.video_frame?.time_sec ?? a.draft?.captureTimeSec;
@@ -588,7 +595,10 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
           const liveSec = node ? node.currentTime : sec;
           const roundedSec = Math.round(liveSec * 1000) / 1000;
           const liveFrame = resolveFrameIndex(liveSec, framePts, fps);
-          const vf: VideoFrameRef | null = liveFrame !== null ? { frame: liveFrame, time_sec: roundedSec } : null;
+          const vf: VideoFrameRef = {
+            ...(liveFrame !== null ? { frame: liveFrame } : {}),
+            time_sec: roundedSec,
+          };
           const captureReady =
             node && natural && node.readyState >= 2
               ? captureImmediateFrame({ image: node, width: natural.w, height: natural.h })
@@ -599,7 +609,7 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
             itemId: item.id,
             anchor: {
               kind: "spatial2d",
-              ...(vf ? { video_frame: vf } : {}),
+              video_frame: vf,
               shape,
             },
             captureTimeSec: roundedSec,

@@ -76,7 +76,8 @@ export function anchorLabel(anchor: FeedbackAnchor): string {
   switch (anchor.kind) {
     case "spatial2d": {
       const f = anchor.video_frame;
-      return shapeLabel(anchor.shape, f ? `${tc(f.time_sec)} [F#${f.frame}] · ` : "");
+      const prefix = f ? `${tc(f.time_sec)}${f.frame != null ? ` [F#${f.frame}]` : ""} · ` : "";
+      return shapeLabel(anchor.shape, prefix);
     }
     case "video_range":
       return `时间段 ${tc(anchor.start_sec)} – ${tc(anchor.end_sec)} [F#${anchor.start_frame}–F#${anchor.end_frame}]`;

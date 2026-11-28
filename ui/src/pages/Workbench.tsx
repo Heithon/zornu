@@ -9,6 +9,7 @@ import { Toasts } from "../components/common";
 import { Modals } from "../components/modals/Modals";
 import { Sidebar } from "../components/shell/Sidebar";
 import { StageHeader } from "../components/shell/StageHeader";
+import { entriesFromDataTransfer } from "../lib/dropFiles";
 import { useStore } from "../store";
 import { CredentialPrompt } from "./CredentialPrompt";
 
@@ -52,8 +53,9 @@ export function Workbench() {
     const drop = (e: DragEvent) => {
       e.preventDefault();
       if (!(e.target instanceof Element) || !e.target.closest(".drop-area")) {
-        const files = e.dataTransfer ? Array.from(e.dataTransfer.files) : [];
-        useStore.getState().openImportWithFiles(files);
+        void entriesFromDataTransfer(e.dataTransfer).then((files) => {
+          useStore.getState().openImportWithFiles(files);
+        });
       }
     };
     window.addEventListener("click", click);

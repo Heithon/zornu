@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import type { UploadEntry } from "./lib/dropFiles";
 import type { Cond, DimKey } from "./lib/meta";
 import type { FeedbackAnchor, MatchMode, ProjectEntry } from "./types/generated";
 
@@ -70,7 +71,7 @@ interface Store {
   inspTab: "spec" | "guide";
   vpMode: VpMode | null;
   modal: ModalName | null;
-  droppedFiles: File[];
+  droppedFiles: UploadEntry[];
   confirm: CommandConfirm | null;
   running: Record<string, boolean>;
   picker: DOMRect | null;
@@ -107,7 +108,7 @@ interface Store {
   setVpMode: (mode: VpMode) => void;
 
   openModal: (modal: ModalName) => void;
-  openImportWithFiles: (files: File[]) => void;
+  openImportWithFiles: (files: UploadEntry[]) => void;
   consumeDroppedFiles: () => void;
   closeModal: () => void;
   setConfirm: (confirm: CommandConfirm | null) => void;

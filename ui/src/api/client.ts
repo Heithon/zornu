@@ -1,3 +1,4 @@
+import type { UploadEntry } from "../lib/dropFiles";
 import type {
   AssetManifest,
   AssetStats,
@@ -88,10 +89,11 @@ export const api = {
     form.set("file", file, file.name);
     return request<ImportReport>("/api/assets/import-upload", uiForm(form));
   },
-  onboardProbe: (files: readonly File[]) => {
+  onboardProbe: (entries: readonly UploadEntry[]) => {
     const form = new FormData();
-    for (const file of files) {
-      form.append("file", file, file.name);
+    form.set("paths", JSON.stringify(entries.map((e) => e.relPath)));
+    for (const entry of entries) {
+      form.append("file", entry.file, entry.relPath);
     }
     return request<OnboardProbeReport>("/api/onboarding/probe", uiForm(form));
   },
