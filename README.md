@@ -2,7 +2,7 @@
 
 ZORNU 是面向创作者与 Agent 的本地优先数字创作资产库与多项目阶段成果审阅工作台。ZORNU 提供自包含标准资产（含作为 `template` 提供的多资产工作流方案），并通过索引外部项目目录中的 `zornu.json` 提供阶段性成果看板、多模态精准批注与显式启动入口。
 
-Phase 2 提供本机项目监听、阶段推送、批注存储、受控执行、双传输 MCP 和自更新；Phase 3 提供随产品交付的创作者业务技能 `skills/zornu-onboarder`（3D/音视频/代码密钥剥离探针、标准打包与项目内修改回流）与 `skills/zornu-producer`（渐进式检索、物理复制、主动阶段交片与多模态精准批注返工）。内嵌网页当前提供契约浏览和凭据录入，完整阶段看板与画板排在 Phase 4。
+Phase 2 提供本机项目监听、阶段推送、批注存储、受控执行、双传输 MCP 和自更新；Phase 3 提供随产品交付的创作者业务技能 `skills/zornu-onboarder`（3D/音视频/代码密钥剥离探针、标准打包与项目内修改回流）与 `skills/zornu-producer`（渐进式检索、物理复制、主动阶段交片与多模态精准批注返工）。Phase 4 交付桌面级三栏工作台（视觉与布局与 `docs/zornu原型设计.html` 一致）：资产库 9 维级联筛选、5 档密度网格/高密列表、资产检视（`.glb` 实时视口、预览图、规格与 `AGENT_GUIDE.md`）、多项目待复制挂单；项目阶段看板、圆点时间轴与 SSE 非打断推送；图片/视频逐帧 2D 矢量批注与 `OffscreenCanvas` 双图落盘、音频波形区间、3D BVH 表面打点、Web Demo 内嵌试玩与抓拍标注，以及结构化修改指令导出。
 
 ## 本地启动
 
@@ -54,7 +54,9 @@ zornu feedback ./film
 
 - 订阅 `GET /api/events` 接收 `checkpoint_pushed`、`project_updated`、`feedback_changed` 和 `project_index_error`。每条项目事件均带 `type`。读取历史节点时，只有与当前未读 ID 匹配的确认操作才会清除未读标记。
 - `POST /api/projects/{id}/checkpoints/{cp}/feedback` 接收 multipart 字段 `item_id`、`anchor_json`、`note` 和成对可选的 `raw.png`、`marked.png`。返回的批注包含序号、锚点、项目相对路径及可供本机 Agent 打开的绝对路径。`mark_resolved` 作用于请求指定的项目及可选阶段。
-- `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range。项目清单的 `file` 入口可打开普通文档和素材。要运行程序或脚本，请声明 `command` 入口，由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1`。
+- `GET /api/projects/{id}/files/{*rel}` 支持 HTTP Range。项目清单的 `file` 入口可打开普通文档和素材。要运行程序或脚本，请声明 `command` 入口，由用户显式启动与停止，相应本机请求携带 `X-Zornu-UI: 1`。工作台在启动 `command` 前展示实际命令行、工作目录与预览地址并等待用户确认。
+- `GET /api/assets/{uid}/files/{*rel}` 以同一目录围栏与 Range 处理只读提供资产包内的预览图与 `.glb` 等载荷，供资产检视视口使用。
+- `GET /api/credentials/providers` 返回 `[CredentialDefinition, CredentialStatus]` 列表（不读取密钥库）；携带 `X-Zornu-UI: 1` 的 `POST /api/credentials/providers/{provider}/prompt` 由工作台用户主动发起本机录入，表单经 SSE `credential_prompt` 显示。
 - 连接器从标准输入读取参数 JSON，通过 `auth.env_map` 指定的 `ZORNU_CRED_*` 变量使用密钥，将产物写入 `ZORNU_OUTPUT_PATH`。ZORNU 在项目目标目录中通过无覆盖重命名发布产物。项目根的 `.zornu`、`zornu.json` 及任意层级的 `.git` 均受保护。
 - `zornu update --check` 比较版本，`zornu update` 校验发布包的 SHA-256 后应用升级。在 `ZORNU_HOME/config.toml` 中设置 `check_updates = false` 可关闭启动时的后台检查。正常检查结果缓存 12 小时。通过工作台成功升级后，服务会持续报告「已更新待重启」，重启后显示实际运行的新版本。
 

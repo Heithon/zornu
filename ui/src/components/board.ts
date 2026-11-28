@@ -1,0 +1,106 @@
+import { api, projectFileUrl } from "../api/client";
+import { useFeedback, useProject } from "../api/queries";
+import { exportDualPng, grabVideoFrame, loadImage, type FrameSource } from "../lib/annotate";
+import { captureKey, useStore, type Capture, type Draft } from "../store";
+import type { Checkpoint, DeliverableItem, FeedbackAnchor, FeedbackNote, ProjectSnapshot } from "../types/generated";
+
+export interface AnnView {
+  key: string;
+  seq: number;
+  itemId: string;
+  anchor: FeedbackAnchor;
+  note: string;
+  status: "open" | "resolved" | "draft";
+  draft?: Draft;
+  record?: FeedbackNote;
+}
+
+export interface BoardContext {
+  project: ProjectSnapshot;
+  cps: Checkpoint[];
+  cp: Checkpoint | undefined;
+  item: DeliverableItem | undefined;
+  anns: AnnView[];
+  notes: FeedbackNote[];
+}
+
+export function annsFor(project: ProjectSnapshot, cp: Checkpoint, notes: readonly FeedbackNote[], drafts: readonly Draft[]) {
+  const persisted = notes.filter((n) => n.checkpoint_id === cp.id).sort((a, b) => a.seq_num - b.seq_num);
+  const max = persisted.reduce((m, n) => Math.max(m, n.seq_num), 0);
+  const own = drafts.filter((d) => d.projectId === project.manifest.project_id && d.cpId === cp.id);
+  return [
+    ...persisted.map(
+      (n): AnnView => ({
+        key: n.id,
+        seq: n.seq_num,
+        itemId: n.item_id,
+        anchor: n.anchor,
+        note: n.note,
+        status: n.status,
+        record: n,
+      }),
+    ),
+    ...own.map(
+      (d, i): AnnView => ({
+        key: d.key,
+        seq: max + i + 1,
+        itemId: d.itemId,
+        anchor: d.anchor,
+        note: d.note,
+        status: "draft",
+        draft: d,
+      }),
+    ),
+  ];
+}
+
+export function useBoard(): BoardContext | null {
+  const projectId = useStore((s) => s.projectId);
+  const cpId = useStore((s) => s.cpId);
+  const itemId = useStore((s) => s.itemId);
+  const drafts = useStore((s) => s.drafts);
+  const project = useProject(projectId).data;
+  const notes = useFeedback(projectId).data ?? [];
+  if (!project) return null;
+  const cps = project.manifest.checkpoints;
+  const cp = cps.find((c) => c.id === cpId) ?? cps[0];
+  const item = cp ? (cp.items.find((i) => i.id === itemId) ?? cp.items.find((i) => i.kind === "video") ?? cp.items[0]) : undefined;
+  return { project, cps, cp, item, anns: cp ? annsFor(project, cp, notes, drafts) : [], notes };
+}
+
+async function frameSource(project: ProjectSnapshot, item: DeliverableItem, draft: Draft, capture?: Capture): Promise<FrameSource | null> {
+  if (draft.anchor.kind !== "spatial2d") return null;
+  if (draft.capture) {
+    if (!capture) throw new Error("抓拍画面已失效，请重新抓拍");
+    const img = await loadImage(capture.url);
+    return { image: img, width: img.naturalWidth, height: img.naturalHeight };
+  }
+  if (item.kind === "image") {
+    const img = await loadImage(projectFileUrl(project.manifest.project_id, item.path));
+    return { image: img, width: img.naturalWidth, height: img.naturalHeight };
+  }
+  if (item.kind === "video") {
+    const video = await grabVideoFrame(projectFileUrl(project.manifest.project_id, item.path), draft.anchor.video_frame?.time_sec ?? 0);
+    return { image: video, width: video.videoWidth, height: video.videoHeight };
+  }
+  return null;
+}
+
+/** 提交草稿：2D 锚点同时生成原帧与 #N 合成标注图，由后端原子落盘至 .zornu/feedback/。 */
+export async function submitDraft(project: ProjectSnapshot, cp: Checkpoint, ann: AnnView) {
+  const draft = ann.draft;
+  const item = cp.items.find((i) => i.id === ann.itemId);
+  if (!draft || !item) throw new Error("批注草稿已失效");
+  const form = new FormData();
+  form.set("item_id", draft.itemId);
+  form.set("anchor_json", JSON.stringify(draft.anchor));
+  form.set("note", draft.note.trim());
+  const capture = useStore.getState().captures[captureKey(project.manifest.project_id, cp.id, item.id)];
+  const source = await frameSource(project, item, draft, capture);
+  if (source && draft.anchor.kind === "spatial2d") {
+    const { raw, marked } = await exportDualPng(source, draft.anchor.shape, ann.seq);
+    form.set("raw.png", raw, "raw.png");
+    form.set("marked.png", marked, "marked.png");
+  }
+  return api.addFeedback(project.manifest.project_id, cp.id, form);
+}

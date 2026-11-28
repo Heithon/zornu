@@ -589,6 +589,13 @@ Windows x64，系统 Build 26200，Rust 1.93.1，目标 `x86_64-pc-windows-gnu`�
   * **核心内容**：集成 `wavesurfer.js` `RegionsPlugin` 实现音频拖拽时间段批注；集成 R3F + `three-mesh-bvh` 实现 `.glb` 模型表面点击射线拾取 `Mesh` 部件名与局部 `XYZ` 坐标（`<Html occlude>` 三维标号随旋转实时跟随）；实现 Web Demo 内嵌/外置启动与 `getDisplayMedia` 一键抓拍当前试玩帧转入 2D 标注；实现 `FeedbackBundleDialog` 一键复制含双图路径与精确坐标的结构化 Agent 修改指令。
   * **闭环验证**：五类模态交付物均可完成精准定位批注并汇总导出结构化指令，`.glb` 视口与百万面拾取保持 $60\text{ fps}$（对齐验收 **R7、R8、R10**）。
 
+#### Phase 4 实施记录（2026-11-28）
+
+* **外壳与视觉**：`ui/src/styles/studio.css` 原样移植自交互原型，Tailwind v4 仅引入主题与工具类层而不叠加 preflight，三栏骨骼、绛红/纸石 Token、淡红底细红边选中态、切角字标与「恶魔海马」骨骼动效与原型逐像素对齐；图标统一改用 `lucide-react`。
+* **数据流**：React Query 管理全部服务端状态，`useEventBus` 以单一 `/api/events?client=workbench` 订阅按事件精确失效缓存；zustand 仅保存视图、筛选、批注草稿与抓拍等本地交互状态。资产筛选结果由 `POST /api/assets/search` 的 `filters` 与 `match_mode` 计算，浮层命中数按相同语义在本地 L0 摘要上统计。
+* **批注链路**：草稿在本地编辑，提交时 2D 锚点由 `OffscreenCanvas` 生成原帧与带 `#N` 标号的合成图（长边封顶 1920px）并以 multipart 上传；视频按 `requestVideoFrameCallback` 帧级步进与入出点区间，音频使用 `wavesurfer.js` Regions，3D 以 R3F + `three-mesh-bvh` 射线拾取 Mesh 名、局部/世界坐标、法线与相机轨道角，Web Demo 内嵌试玩并经 `getDisplayMedia` 抓拍裁剪后转入 2D 标注。Three.js 与波形模块按需分包加载。
+* **后端补充**：新增资产包只读文件路由与凭据服务列表、工作台主动录入两个端点（见 README），并补充目录软链越界拦截与回环录入表单回归单测。
+
 ---
 
 ### Phase 5：内置种子资产与工作流模板封装、双项目闭环验收与单二进制发布
