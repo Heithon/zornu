@@ -195,6 +195,7 @@ svg.lu-lg { width: 18px; height: 18px; stroke-width: 1.6; }
   display: flex;
   flex-direction: column;
   gap: 18px;
+  overflow-x: hidden;
   overflow-y: auto;
   z-index: 10;
 }
@@ -332,7 +333,7 @@ svg.lu-lg { width: 18px; height: 18px; stroke-width: 1.6; }
 }
 
 /* 导航分组：组内 2px 紧耦合，组间 18px 疏密留白 */
-.nav-section { display: flex; flex-direction: column; gap: 2px; }
+.nav-section, .nav-list { display: flex; flex-direction: column; gap: 2px; }
 .sec-label {
   padding: 0 8px 4px;
   font-size: 10.5px;
@@ -358,6 +359,7 @@ svg.lu-lg { width: 18px; height: 18px; stroke-width: 1.6; }
   text-align: left;
   transition: background 0.18s var(--ease-glide), color 0.18s var(--ease-glide), box-shadow 0.2s var(--ease-glide);
 }
+.nav-item > .dot { margin-left: auto; }
 .nav-item:hover {
   background: var(--well);
   color: var(--ink);
@@ -420,6 +422,7 @@ svg.lu-lg { width: 18px; height: 18px; stroke-width: 1.6; }
   gap: 5px;
 }
 .agent-status-card {
+  position: relative;
   padding: 7px 10px;
   border-radius: 8px;
   background: var(--card-bg);
@@ -428,6 +431,52 @@ svg.lu-lg { width: 18px; height: 18px; stroke-width: 1.6; }
   align-items: center;
   justify-content: space-between;
   font-size: 11.5px;
+}
+.agent-status-main {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  font-weight: 550;
+  min-width: 0;
+}
+.agent-mascot-wrap {
+  display: inline-flex;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+}
+.lu-xs {
+  width: 11px;
+  height: 11px;
+  flex-shrink: 0;
+}
+.sidebar-version-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 2px 8px 0;
+  font-size: 11px;
+  color: var(--ink-3);
+  min-width: 0;
+}
+.sidebar-check-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 6px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  font-size: 11px;
+  white-space: nowrap;
+  transition: background 0.16s, color 0.16s;
+}
+.sidebar-check-btn:hover:not(:disabled) {
+  background: var(--well);
+  color: var(--ink);
+}
+.sidebar-check-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
 }
 
 /* ==========================================================================
@@ -2124,10 +2173,24 @@ kbd {
 
 @media (max-width: 1180px) {
   .workbench { grid-template-columns: 64px minmax(0, 1fr) 332px; }
-  .sidebar .hide-narrow, .ws-meta, .sec-label, .nav-count, .agent-status-card span, .brand-svg-full { display: none; }
+  .workbench.no-inspector { grid-template-columns: 64px minmax(0, 1fr) 0px; }
+  .sidebar .hide-narrow, .ws-meta, .sec-label, .nav-count, .brand-svg-full { display: none !important; }
   .brand-svg-mark { display: block; }
-  .sidebar { padding: 14px 8px; align-items: center; }
+  .sidebar { padding: 14px 8px 12px; align-items: center; }
+  .brand-row { width: 100%; padding: 2px 0 0; justify-content: center; }
+  .nav-section, .nav-list, .sidebar-foot { width: 100%; align-items: center; }
   .nav-item, .ws-switcher { justify-content: center; padding: 0; width: 38px; height: 38px; }
+  .nav-item > .dot { position: absolute; top: 6px; right: 6px; margin-left: 0; }
+  .agent-status-card { width: 38px; height: 38px; padding: 0; justify-content: center; }
+  .agent-status-card > .dot { position: absolute; right: 4px; bottom: 4px; }
+  .sidebar-version-row { width: 100%; padding: 0; justify-content: center; }
+  .sidebar-check-btn, .sidebar-update-pill {
+    width: 38px;
+    height: 28px;
+    padding: 0;
+    border-radius: 7px;
+    justify-content: center;
+  }
 }
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }

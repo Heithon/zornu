@@ -83,7 +83,7 @@ export function Sidebar() {
 
       <div className="nav-section">
         <div className="sec-label">工作区</div>
-        <button type="button" className={`nav-item ${view === "assets" ? "active" : ""}`} onClick={openAssets}>
+        <button type="button" className={`nav-item ${view === "assets" ? "active" : ""}`} onClick={openAssets} title="资产库">
           <LayoutGrid className="lu" />
           <span className="hide-narrow">资产库</span>
           <span className="nav-count num">{total}</span>
@@ -103,7 +103,7 @@ export function Sidebar() {
             <Plus className="lu lu-sm" />
           </button>
         </div>
-        <div style={{ display: "flex", flexDirection: "column", gap: 2 }}>
+        <div className="nav-list">
           {projects.map((p) => {
             const Icon = PROJECT_ICON[p.manifest.project_type];
             const active = view === "project" && projectId === p.manifest.project_id;
@@ -115,16 +115,16 @@ export function Sidebar() {
                 type="button"
                 className={`nav-item ${active ? "active" : ""}`}
                 onClick={() => openProject(p.manifest.project_id)}
-                title={p.workspace_dir}
+                title={`${p.manifest.name} (${p.workspace_dir})`}
               >
                 <Icon className="lu" />
                 <span className="hide-narrow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                   {p.manifest.name}
                 </span>
                 {p.unread_checkpoint_id ? (
-                  <span className="dot pulse" style={{ marginLeft: "auto", background: "var(--brand)" }} />
+                  <span className="dot pulse" style={{ background: "var(--brand)" }} />
                 ) : p.dir_status === "missing" ? (
-                  <span className="dot warn" style={{ marginLeft: "auto" }} title="项目目录离线" />
+                  <span className="dot warn" title="项目目录离线" />
                 ) : (
                   <span className="nav-count mono hide-narrow">{code}</span>
                 )}
@@ -132,7 +132,7 @@ export function Sidebar() {
             );
           })}
           {!projects.length && (
-            <button type="button" className="nav-item" onClick={() => openModal("index")}>
+            <button type="button" className="nav-item" onClick={() => openModal("index")} title="索引第一个项目目录">
               <Plus className="lu" />
               <span className="hide-narrow" style={{ color: "var(--ink-3)" }}>
                 索引第一个项目目录
@@ -145,7 +145,7 @@ export function Sidebar() {
       {view === "assets" && (
         <div className="nav-section">
           <div className="sec-label">角色类型</div>
-          <button type="button" className={`nav-item ${singleRole === "all" ? "active" : ""}`} onClick={() => setRole(null)}>
+          <button type="button" className={`nav-item ${singleRole === "all" ? "active" : ""}`} onClick={() => setRole(null)} title="全部资产">
             <Shapes className="lu" />
             <span className="hide-narrow">全部资产</span>
             <span className="nav-count num">{total}</span>
@@ -158,6 +158,7 @@ export function Sidebar() {
                 type="button"
                 className={`nav-item ${singleRole === role ? "active" : ""}`}
                 onClick={() => setRole(role)}
+                title={ROLE_META[role].label}
               >
                 <Icon className="lu" />
                 <span className="hide-narrow">{ROLE_META[role].label}</span>
@@ -169,76 +170,52 @@ export function Sidebar() {
       )}
 
       <div className="sidebar-foot">
-        <button type="button" className="nav-item" onClick={() => openModal("keys")}>
+        <button type="button" className="nav-item" onClick={() => openModal("keys")} title="API 密钥">
           <KeyRound className="lu" />
           <span className="hide-narrow">API 密钥</span>
-          {keyMissing && <span className="dot warn" style={{ marginLeft: "auto" }} />}
+          {keyMissing && <span className="dot warn" />}
         </button>
-        <button type="button" className="nav-item" onClick={() => openModal("settings")}>
+        <button type="button" className="nav-item" onClick={() => openModal("settings")} title="系统设置">
           <Settings className="lu" />
           <span className="hide-narrow">系统设置</span>
         </button>
-        <div className="agent-status-card" title={connected ? "MCP: zornu mcp (stdio) 或 /mcp (HTTP)" : "等待本机服务"}>
-          <div style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 550 }}>
-            <span style={{ display: "inline-flex", width: 22, height: 22 }}>
+        <div className="agent-status-card" title={connected ? "MCP 服务已连接：zornu mcp (stdio) 或 /mcp (HTTP)" : "等待本机服务"}>
+          <div className="agent-status-main">
+            <span className="agent-mascot-wrap">
               <Mascot size={22} />
             </span>
-            <span>{connected ? "MCP 服务已连接" : "本机服务未连接"}</span>
+            <span className="hide-narrow">{connected ? "MCP 服务已连接" : "本机服务未连接"}</span>
           </div>
           <span className={`dot ${connected ? "ok pulse" : "warn"}`} />
         </div>
-        <div
-          className="hide-narrow"
-          style={{
-            display: "flex",
-            alignItems: "center",
-            justifyContent: "space-between",
-            padding: "2px 8px 0",
-            fontSize: 11,
-            color: "var(--ink-3)",
-          }}
-        >
-          <span className="mono">v{health.data?.version ?? "—"}</span>
+        <div className="sidebar-version-row">
+          <span className="mono hide-narrow">v{health.data?.version ?? "—"}</span>
           {update?.state === "applied" ? (
-            <span className="pill ok">已更新 v{update.latest} · 重启生效</span>
+            <span className="pill ok sidebar-update-pill" title={`已更新 v${update.latest ?? ""} · 重启生效`}>
+              <span className="dot ok" />
+              <span className="hide-narrow">已更新 v{update.latest} · 重启生效</span>
+            </span>
           ) : update?.state === "available" ? (
             <button
               type="button"
-              className="pill info"
+              className="pill info sidebar-update-pill"
               disabled={applyingUpdate}
               onClick={() => void applyUpdate()}
-              title="从 GitHub Releases 下载并替换单文件二进制"
+              title={`发现新版本 v${update.latest ?? ""} · 点击从 GitHub Releases 下载并升级`}
             >
-              {applyingUpdate ? "正在升级…" : `可更新 v${update.latest}`}
+              <RefreshCw className={`lu-xs ${applyingUpdate ? "spin" : ""}`} />
+              <span className="hide-narrow">{applyingUpdate ? "正在升级…" : `可更新 v${update.latest}`}</span>
             </button>
           ) : (
             <button
               type="button"
-              className="btn-ghost"
+              className="sidebar-check-btn"
               disabled={checkingUpdate || !connected}
               onClick={() => void checkUpdateNow()}
-              title="实时连接 GitHub Releases 检查是否有新版本"
-              style={{
-                display: "inline-flex",
-                alignItems: "center",
-                gap: 4,
-                padding: "2px 6px",
-                borderRadius: 5,
-                border: "none",
-                background: "transparent",
-                color: "var(--ink-3)",
-                fontSize: 11,
-                cursor: checkingUpdate || !connected ? "default" : "pointer",
-              }}
+              title={`当前 v${health.data?.version ?? "—"} · 点击实时检查 GitHub Releases 更新`}
             >
-              <RefreshCw
-                style={{
-                  width: 11,
-                  height: 11,
-                  animation: checkingUpdate ? "spin 0.9s linear infinite" : undefined,
-                }}
-              />
-              <span>{checkingUpdate ? "检查中…" : "检查更新"}</span>
+              <RefreshCw className={`lu-xs ${checkingUpdate ? "spin" : ""}`} />
+              <span className="hide-narrow">{checkingUpdate ? "检查中…" : "检查更新"}</span>
             </button>
           )}
         </div>
