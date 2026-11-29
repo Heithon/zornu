@@ -1,5 +1,6 @@
 import type { UploadEntry } from "../lib/dropFiles";
 import type {
+  AssetDetailInfo,
   AssetManifest,
   AssetStats,
   AssetSummary,
@@ -21,6 +22,7 @@ import type {
   PackageReceipt,
   ProjectIndexRequest,
   ProjectSnapshot,
+  SafeRelPath,
   SearchRequest,
   SpatialProfile,
   StageAssetRequest,
@@ -71,7 +73,8 @@ const seg = (value: string) => encodeURIComponent(value);
 const rel = (path: string) => path.split("/").map(encodeURIComponent).join("/");
 
 export const projectFileUrl = (projectId: string, path: string) => `/api/projects/${seg(projectId)}/files/${rel(path)}`;
-export const assetPreviewUrl = (uid: string) => `/api/assets/${seg(uid)}/preview`;
+export const assetPreviewUrl = (uid: string, rev?: number) =>
+  rev ? `/api/assets/${seg(uid)}/preview?v=${rev}` : `/api/assets/${seg(uid)}/preview`;
 export const assetFileUrl = (uid: string, path: string) => `/api/assets/${seg(uid)}/files/${rel(path)}`;
 export const archiveUrl = (uid: string) => `/api/assets/${seg(uid)}/archive`;
 
@@ -82,6 +85,29 @@ export const api = {
   search: (q: SearchRequest) => request<AssetSummary[]>("/api/assets/search", json(q)),
   stats: (q: SearchRequest) => request<AssetStats>("/api/assets/stats", json(q)),
   manifest: (uid: string) => request<AssetManifest>(`/api/assets/${seg(uid)}`),
+  assetDetail: (uid: string) => request<AssetDetailInfo>(`/api/assets/${seg(uid)}/detail`),
+  assetTextFile: async (uid: string, path: string): Promise<string> => {
+    const res = await fetch(assetFileUrl(uid, path));
+    if (!res.ok) throw new ApiError(res.status, await res.text());
+    return res.text();
+  },
+  deleteAsset: (uid: string) =>
+    request<undefined>(`/api/assets/${seg(uid)}/package`, { method: "DELETE", headers: { "x-zornu-ui": "1" } }),
+  revealAsset: (uid: string, rel_path?: SafeRelPath | null) =>
+    request<undefined>(`/api/assets/${seg(uid)}/reveal`, uiJson(rel_path ? { rel_path } : {})),
+  setPrimaryPreview: (uid: string, key: string) =>
+    request<AssetDetailInfo>(`/api/assets/${seg(uid)}/primary-preview`, uiJson({ key })),
+  uploadAssetPreview: (uid: string, file: File, setPrimary = false) => {
+    const form = new FormData();
+    form.set("file", file, file.name);
+    form.set("set_primary", setPrimary ? "true" : "false");
+    return request<AssetDetailInfo>(`/api/assets/${seg(uid)}/previews`, uiForm(form));
+  },
+  deleteAssetPreview: (uid: string, name: string) =>
+    request<AssetDetailInfo>(`/api/assets/${seg(uid)}/previews/${seg(name)}`, {
+      method: "DELETE",
+      headers: { "x-zornu-ui": "1" },
+    }),
   guide: (uid: string) => request<string>(`/api/assets/${seg(uid)}/guide`),
   tags: () => request<ControlledTag[]>("/api/tags"),
   register: (folder_path: string) => request<PackageReceipt>("/api/assets", json({ folder_path })),

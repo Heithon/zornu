@@ -14,6 +14,8 @@ export const qk = {
   feedback: (id: string) => ["feedback", id] as const,
   mediaProbe: (projectId: string, path: string) => ["mediaProbe", projectId, path] as const,
   manifest: (uid: string) => ["manifest", uid] as const,
+  assetDetail: (uid: string) => ["assetDetail", uid] as const,
+  assetText: (uid: string, path: string) => ["assetText", uid, path] as const,
   guide: (uid: string) => ["guide", uid] as const,
   health: ["health"] as const,
   update: ["update"] as const,
@@ -57,6 +59,20 @@ export const useMediaProbe = (projectId: string | null, path: string | null) =>
 
 export const useManifest = (uid: string | null) =>
   useQuery({ queryKey: qk.manifest(uid ?? ""), queryFn: () => api.manifest(uid ?? ""), enabled: uid !== null });
+
+export const useAssetDetail = (uid: string | null, enabled = true) =>
+  useQuery({
+    queryKey: qk.assetDetail(uid ?? ""),
+    queryFn: () => api.assetDetail(uid ?? ""),
+    enabled: enabled && uid !== null,
+  });
+
+export const useAssetTextFile = (uid: string | null, path: string | null, enabled = true) =>
+  useQuery({
+    queryKey: qk.assetText(uid ?? "", path ?? ""),
+    queryFn: () => api.assetTextFile(uid ?? "", path ?? ""),
+    enabled: enabled && uid !== null && path !== null,
+  });
 
 export const useGuide = (uid: string | null, enabled: boolean) =>
   useQuery({ queryKey: qk.guide(uid ?? ""), queryFn: () => api.guide(uid ?? ""), enabled: enabled && uid !== null });

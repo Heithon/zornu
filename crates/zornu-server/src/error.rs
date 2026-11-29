@@ -6,6 +6,7 @@ use axum::{
 use serde_json::json;
 use zornu_core::{store::StoreError, updater::UpdateError, vault::VaultError};
 
+#[derive(Debug)]
 pub(crate) struct HttpError(pub StatusCode, pub String);
 pub(crate) type HttpResult<T> = Result<T, HttpError>;
 

@@ -2195,3 +2195,498 @@ kbd {
 @media (prefers-reduced-motion: reduce) {
   *, *::before, *::after { animation-duration: 0.01ms !important; transition-duration: 0.01ms !important; }
 }
+
+
+/* ==========================================================================
+   ASSET DETAIL STUDIO MODAL (全模态大空间检视、例图画廊、主图切换与资源操作)
+   ========================================================================== */
+.asset-modal-wrap .dialog {
+  width: min(1140px, calc(100vw - 40px));
+  height: min(86vh, 820px);
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+
+.asset-modal-shell {
+  display: flex;
+  flex-direction: column;
+  width: 100%;
+  height: 100%;
+  min-height: 0;
+}
+
+.asset-modal-head {
+  height: 52px;
+  padding: 0 14px 0 18px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  background: var(--card-bg);
+  flex-shrink: 0;
+}
+.asset-modal-title-group {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  overflow: hidden;
+}
+.asset-modal-title {
+  font-size: 14px;
+  font-weight: 620;
+  color: var(--ink);
+  margin: 0 0 0 2px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.asset-modal-ver {
+  font-size: 11.5px;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+.asset-modal-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.asset-modal-body {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 340px;
+}
+
+.asset-stage-col {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel-bg);
+}
+
+.asset-stage-bar {
+  min-height: 40px;
+  padding: 6px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  box-shadow: inset 0 -1px 0 var(--hairline);
+  background: var(--card-bg);
+}
+.asset-stage-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-wrap: wrap;
+}
+.asset-stage-tabs .vp-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 6px;
+  font-size: 11.5px;
+  color: var(--ink-2);
+  background: transparent;
+}
+.asset-stage-tabs .vp-pill:hover {
+  background: var(--well);
+  color: var(--ink);
+}
+.asset-stage-tabs .vp-pill.on {
+  background: var(--card-sel-bg);
+  color: var(--ink);
+  font-weight: 580;
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+}
+
+.asset-mini-group {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px;
+  gap: 2px;
+  border-radius: 6px;
+  background: var(--well);
+}
+.asset-mini-btn {
+  height: 22px;
+  padding: 0 7px;
+  border-radius: 4px;
+  font-size: 11px;
+  color: var(--ink-2);
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+.asset-mini-btn:hover { color: var(--ink); }
+.asset-mini-btn.on {
+  background: var(--card-bg);
+  color: var(--ink);
+  font-weight: 580;
+  box-shadow: var(--shadow-pill);
+}
+.asset-mini-select {
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--well);
+  color: var(--ink);
+  font-size: 11px;
+  border: 1px solid var(--hairline);
+}
+
+.asset-stage-canvas {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: var(--vp-bg);
+}
+.asset-stage-canvas.tone-dark { background: #16171B; }
+.asset-stage-canvas.tone-light { background: #F1F2F6; }
+.asset-stage-canvas.tone-checker {
+  background-color: var(--vp-bg);
+  background-image:
+    linear-gradient(45deg, rgba(128, 132, 144, 0.13) 25%, transparent 25%),
+    linear-gradient(-45deg, rgba(128, 132, 144, 0.13) 25%, transparent 25%),
+    linear-gradient(45deg, transparent 75%, rgba(128, 132, 144, 0.13) 75%),
+    linear-gradient(-45deg, transparent 75%, rgba(128, 132, 144, 0.13) 75%);
+  background-size: 18px 18px;
+  background-position: 0 0, 0 9px, 9px -9px, -9px 0;
+}
+
+.asset-gallery-viewer {
+  width: 100%;
+  height: 100%;
+  position: relative;
+}
+.asset-gallery-scroll {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  display: grid;
+  place-items: center;
+  padding: 18px;
+}
+.asset-gallery-scroll img {
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  border-radius: 6px;
+  display: block;
+}
+.asset-gallery-overlay {
+  position: absolute;
+  top: 12px;
+  right: 12px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+/* 底部例图胶片栏 */
+.asset-filmstrip {
+  padding: 8px 14px 10px;
+  background: var(--card-bg);
+  box-shadow: inset 0 1px 0 var(--hairline);
+  flex-shrink: 0;
+}
+.asset-filmstrip-label {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 11px;
+  color: var(--ink-3);
+  margin-bottom: 6px;
+}
+.btn-link {
+  font-size: 11px;
+  color: var(--brand);
+  font-weight: 560;
+}
+.btn-link:hover { text-decoration: underline; }
+.asset-filmstrip-track {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+}
+.filmstrip-item {
+  position: relative;
+  width: 82px;
+  height: 54px;
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--vp-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  cursor: pointer;
+  flex-shrink: 0;
+}
+.filmstrip-item img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}
+.filmstrip-item.selected {
+  box-shadow: inset 0 0 0 2px var(--brand);
+}
+.filmstrip-badge.primary {
+  position: absolute;
+  left: 4px;
+  top: 4px;
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 600;
+  background: var(--brand-btn-bg);
+  color: #FFFFFF;
+}
+.filmstrip-set-btn {
+  position: absolute;
+  inset: auto 4px 4px 4px;
+  height: 19px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 560;
+  background: rgba(24, 25, 30, 0.82);
+  color: #F6F7FA;
+  opacity: 0;
+  transition: opacity 0.14s;
+}
+.filmstrip-item:hover .filmstrip-set-btn { opacity: 1; }
+.filmstrip-add {
+  width: 82px;
+  height: 54px;
+  border-radius: 6px;
+  background: var(--well);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+  color: var(--ink-2);
+  font-size: 10.5px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 2px;
+  flex-shrink: 0;
+  transition: background 0.15s, color 0.15s;
+}
+.filmstrip-add:hover { background: var(--well-hover); color: var(--ink); }
+
+/* 视频、音频、代码、文档专属舞台 */
+.asset-media-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: #141519;
+}
+.asset-video-wrap {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  place-items: center;
+  padding: 12px;
+}
+.asset-video-wrap video {
+  max-width: 100%;
+  max-height: 100%;
+  border-radius: 6px;
+  outline: none;
+}
+.asset-media-controls {
+  padding: 8px 12px;
+  background: var(--card-bg);
+  box-shadow: inset 0 1px 0 var(--hairline);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.asset-audio-stage {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: var(--vp-bg);
+}
+.asset-audio-card {
+  width: min(620px, 100%);
+  padding: 20px 22px;
+  border-radius: 10px;
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+
+.asset-code-stage {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  background: var(--card-bg);
+}
+.asset-code-bar {
+  padding: 7px 12px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  background: var(--panel-bg);
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+.asset-code-tabs {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+}
+.asset-code-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  padding: 10px 0;
+  font-size: 11.5px;
+  line-height: 1.55;
+}
+.code-lines-table {
+  width: 100%;
+  border-collapse: collapse;
+}
+.code-lines-table td.ln {
+  width: 44px;
+  padding: 0 10px 0 14px;
+  text-align: right;
+  color: var(--ink-4);
+  user-select: none;
+  vertical-align: top;
+}
+.code-lines-table td.lc {
+  padding: 0 16px 0 6px;
+  color: var(--ink);
+  white-space: pre;
+}
+
+.asset-doc-stage {
+  width: 100%;
+  height: 100%;
+  overflow: auto;
+  padding: 18px 22px;
+  background: var(--panel-bg);
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.asset-dep-banner {
+  padding: 10px 12px;
+  border-radius: 8px;
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.asset-doc-paper {
+  padding: 16px 18px;
+  border-radius: 9px;
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.asset-doc-pre {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 12px;
+  line-height: 1.65;
+  color: var(--ink);
+}
+
+/* 右侧信息操控栏 */
+.asset-side-col {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  padding: 12px 14px;
+  background: var(--card-bg);
+  box-shadow: inset 1px 0 0 var(--hairline);
+}
+.asset-side-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+.asset-subcard {
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--well);
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.asset-subcard-title {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+.param-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 11.5px;
+  padding: 3px 0;
+}
+.asset-proj-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 7px;
+  border-radius: 6px;
+  background: var(--card-bg);
+  font-size: 11.5px;
+  color: var(--ink);
+  text-align: left;
+}
+.asset-proj-row:hover { box-shadow: inset 0 0 0 1px var(--brand-border); }
+.asset-file-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  background: var(--well);
+}
+.asset-delete-confirm {
+  margin-top: 10px;
+  padding: 10px 11px;
+  border-radius: 8px;
+  background: var(--card-sel-bg);
+  box-shadow: inset 0 0 0 1px var(--danger);
+}
+.asset-side-foot {
+  margin-top: 10px;
+  padding-top: 10px;
+  box-shadow: inset 0 1px 0 var(--hairline);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+@media (max-width: 900px) {
+  .asset-modal-wrap .dialog { height: 92vh; }
+  .asset-modal-body { grid-template-columns: 1fr; grid-template-rows: minmax(280px, 1fr) 280px; }
+  .asset-side-col { box-shadow: inset 0 1px 0 var(--hairline); }
+}

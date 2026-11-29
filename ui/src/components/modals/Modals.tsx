@@ -39,6 +39,7 @@ import { useBoard } from "../board";
 import { AssetThumb, Modal, Seg, copyText } from "../common";
 import { entryKey } from "../shell/StageHeader";
 import { PROJECT_ICON } from "../shell/Sidebar";
+import { AssetDetailModal } from "./AssetDetailModal";
 import { ImportWizard } from "./ImportWizard";
 
 function DialogTop({ icon: Icon, title, sub }: { icon: LucideIcon; title: string; sub?: string }) {
@@ -517,7 +518,7 @@ function SpotlightBody() {
       meta: `${FORM_META[a.form].label} · ${ROLE_META[a.role].label}`,
       run: () => {
         s.openAssets();
-        s.pickAsset(uidOf(a));
+        s.openAssetDetail(uidOf(a));
       },
     }));
     const commands: SpotItem[] = [
@@ -854,6 +855,9 @@ function SettingsBody() {
 export function Modals() {
   return (
     <>
+      <Modal name="asset" className="asset-modal-wrap">
+        <AssetDetailModal />
+      </Modal>
       <Modal name="import" width={540}>
         <ImportWizard />
       </Modal>

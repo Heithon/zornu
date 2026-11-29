@@ -1,4 +1,5 @@
 //! Local HTTP host for the workbench and both agent transports.
+mod asset_ops;
 #[cfg(test)]
 mod credential_tests;
 mod credentials;

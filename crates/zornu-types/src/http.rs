@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 use crate::{
     AssetForm, AssetRole, AssetUid, Auth, Category, CheckpointId, ControlledTag, DeliverableItem,
-    Driver, Modality, ProjectEntry, SpatialProfile,
+    Driver, Modality, ProjectEntry, SafeRelPath, SpatialProfile,
 };
 
 /// 从本机选择一份自包含分享归档导入资产库。
@@ -229,4 +229,52 @@ pub struct DesktopSettingsPatch {
     pub app_window: Option<bool>,
     #[ts(optional = nullable)]
     pub check_updates: Option<bool>,
+}
+
+/// 资产详情弹窗内的单张例图条目（来自包内 `previews/`、`files/` 或用户补充的 `extra/`）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AssetPreviewItem {
+    /// 例图唯一键（如 `"previews/preview.png"`、`"files/albedo.png"` 或 `"extra/shot.png"`）。
+    pub key: String,
+    /// 展示名称。
+    pub label: String,
+    /// 来源：`"package"`（包内自带）或 `"extra"`（用户补充例图）。
+    pub source: String,
+    /// 可直接用于 `<img>` 的相对 URL。
+    pub url: String,
+    /// 当前是否为资产卡片的封面主图。
+    pub is_primary: bool,
+}
+
+/// 资产详情扩展数据：本地目录路径、例图画廊、文件大小与依赖列表。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct AssetDetailInfo {
+    /// 资产包在本机母库中的绝对目录路径。
+    pub storage_dir: String,
+    /// 当前生效的主图键（无例图时为 `None`）。
+    #[ts(optional = nullable)]
+    pub primary_key: Option<String>,
+    /// 全部可查看并支持设为主图的例图列表。
+    pub previews: Vec<AssetPreviewItem>,
+    /// 包内各相对路径文件的字节大小。
+    #[ts(type = "Record<string, number>")]
+    pub file_sizes: BTreeMap<String, u64>,
+    /// `dependencies.lock` 中锁定的子资产列表。
+    pub dependencies: Vec<AssetUid>,
+}
+
+/// 指定或重置资产封面主图请求。
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct SetPrimaryPreviewRequest {
+    /// 目标例图 `key`；传空字符串表示恢复默认封面顺序。
+    pub key: String,
+}
+
+/// 在操作系统文件管理器中打开资产目录或定位指定文件。
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RevealAssetRequest {
+    #[ts(optional = nullable)]
+    pub rel_path: Option<SafeRelPath>,
 }

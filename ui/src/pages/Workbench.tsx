@@ -1,7 +1,7 @@
 import { useEffect } from "react";
 import { useEventBus } from "../api/events";
 import { AssetGrid } from "../components/assets/AssetGrid";
-import { AssetInspector, ProjectPickerPopover } from "../components/assets/AssetInspector";
+import { ProjectPickerPopover } from "../components/assets/AssetInspector";
 import { FilterBar, FilterPopover } from "../components/assets/FilterBar";
 import { ProjectBoard, ProjectRightRail } from "../components/board/ProjectBoard";
 import { BrandDefs } from "../components/brand";
@@ -73,7 +73,7 @@ export function Workbench() {
   return (
     <>
       <BrandDefs />
-      <div className="workbench" id="workbench">
+      <div className={`workbench ${view === "assets" ? "no-inspector" : ""}`} id="workbench">
         <Sidebar />
         <main className="center-stage">
           <StageHeader />
@@ -87,9 +87,11 @@ export function Workbench() {
             </section>
           </div>
         </main>
-        <aside className="inspector" id="inspector">
-          {view === "assets" ? <AssetInspector /> : <ProjectRightRail />}
-        </aside>
+        {view === "project" && (
+          <aside className="inspector" id="inspector">
+            <ProjectRightRail />
+          </aside>
+        )}
       </div>
       <Modals />
       <ProjectPickerPopover />

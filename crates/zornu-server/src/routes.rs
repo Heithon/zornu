@@ -13,12 +13,12 @@ use serde_json::Value;
 use zornu_core::db;
 use zornu_types::{
     AssetUid, CheckpointId, CheckpointRequest, DesktopSettingsPatch, FeedbackAnchor, FeedbackQuery,
-    InspectRequest, LaunchEntryRequest, ProjectIndexRequest, RegisterRequest, SafeRelPath,
-    SearchRequest, StageAssetRequest, TagsRequest, ToolCall,
+    InspectRequest, LaunchEntryRequest, ProjectIndexRequest, RegisterRequest, RevealAssetRequest,
+    SafeRelPath, SearchRequest, SetPrimaryPreviewRequest, StageAssetRequest, TagsRequest, ToolCall,
 };
 
 use crate::{
-    AppState,
+    AppState, asset_ops,
     error::{HttpError, HttpResult},
     events::require_ui,
     mcp, media, onboard,
@@ -34,6 +34,20 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/settings/desktop",
             get(desktop_settings).post(update_desktop_settings),
         )
+        .route("/api/assets/{uid}/package", delete(delete_asset))
+        .route("/api/assets/{uid}/reveal", post(reveal_asset))
+        .route(
+            "/api/assets/{uid}/primary-preview",
+            post(set_primary_preview),
+        )
+        .route(
+            "/api/assets/{uid}/previews",
+            post(upload_asset_preview).layer(DefaultBodyLimit::max(28 * 1024 * 1024)),
+        )
+        .route(
+            "/api/assets/{uid}/previews/{name}",
+            delete(delete_asset_preview),
+        )
         .route(
             "/api/assets/import-upload",
             post(import_archive_upload).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
@@ -45,9 +59,14 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/assets/stats", post(asset_stats))
         .route("/api/assets/import", post(import_archive))
         .route("/api/assets/{uid}", get(inspect))
+        .route("/api/assets/{uid}/detail", get(asset_detail))
         .route("/api/assets/{uid}/guide", get(guide))
         .route("/api/assets/{uid}/archive", get(export_archive))
         .route("/api/assets/{uid}/preview", get(asset_preview))
+        .route(
+            "/api/assets/{uid}/extra-previews/{name}",
+            get(asset_extra_preview),
+        )
         .route("/api/assets/{uid}/files/{*rel}", get(asset_file))
         .route("/api/tags", get(tags))
         .route("/api/projects", get(projects).post(index))
@@ -444,24 +463,167 @@ async fn media_probe(
     }
 }
 
-/// 资产包 `previews/` 内的首选缩略图，供资产库网格与列表卡片按真实封面区分资产。
+/// 资产封面缩略图：优先读取用户手动指定的主图（含补充例图），否则回退至包内 `previews/` 默认封面。
 async fn asset_preview(
     State(state): State<AppState>,
     Path(uid): Path<AssetUid>,
     headers: HeaderMap,
 ) -> HttpResult<Response> {
-    let root = state
-        .with_store(move |s| Ok(s.asset_directory(&uid)?.to_string_lossy().into_owned()))
+    let uid_for_dir = uid.clone();
+    let asset_dir = state
+        .with_store(move |s| s.asset_directory(&uid_for_dir))
         .await?;
-    let root_for_scan = root.clone();
-    let rel =
-        tokio::task::spawn_blocking(move || media::primary_preview(FsPath::new(&root_for_scan)))
-            .await
-            .map_err(anyhow::Error::from)?;
-    match rel {
-        Ok(rel) => Ok(media::response(root, rel, &headers).await),
+    let home = state.home().to_owned();
+    let resolved = tokio::task::spawn_blocking(move || {
+        asset_ops::resolve_cover_target(&home, &uid, &asset_dir)
+    })
+    .await
+    .map_err(anyhow::Error::from)?;
+    match resolved {
+        Ok((root, rel)) => Ok(media::response(root, rel, &headers).await),
         Err(err) => Ok(media::io_response(&err)),
     }
+}
+
+async fn asset_detail(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+) -> HttpResult<impl IntoResponse> {
+    let uid_for_dir = uid.clone();
+    let asset_dir = state
+        .with_store(move |s| s.asset_directory(&uid_for_dir))
+        .await?;
+    let home = state.home().to_owned();
+    let detail =
+        tokio::task::spawn_blocking(move || asset_ops::build_detail(&home, &uid, &asset_dir))
+            .await
+            .map_err(anyhow::Error::from)??;
+    Ok(Json(detail))
+}
+
+async fn asset_extra_preview(
+    State(state): State<AppState>,
+    Path((uid, name)): Path<(AssetUid, String)>,
+    headers: HeaderMap,
+) -> HttpResult<Response> {
+    let uid_for_dir = uid.clone();
+    let _ = state
+        .with_store(move |s| s.asset_directory(&uid_for_dir))
+        .await?;
+    Ok(asset_ops::serve_extra_preview(state.home(), &uid, &name, &headers).await)
+}
+
+async fn delete_asset(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+) -> HttpResult<StatusCode> {
+    let uid_for_store = uid.clone();
+    state
+        .with_store(move |s| s.delete_asset(&uid_for_store))
+        .await?;
+    let home = state.home().to_owned();
+    tokio::task::spawn_blocking(move || asset_ops::cleanup_cover_dir(&home, &uid))
+        .await
+        .map_err(anyhow::Error::from)?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn reveal_asset(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+    Json(req): Json<RevealAssetRequest>,
+) -> HttpResult<StatusCode> {
+    let asset_dir = state.with_store(move |s| s.asset_directory(&uid)).await?;
+    tokio::task::spawn_blocking(move || {
+        asset_ops::reveal_in_file_manager(&asset_dir, req.rel_path.as_ref())
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+async fn set_primary_preview(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+    Json(req): Json<SetPrimaryPreviewRequest>,
+) -> HttpResult<impl IntoResponse> {
+    let uid_for_dir = uid.clone();
+    let asset_dir = state
+        .with_store(move |s| s.asset_directory(&uid_for_dir))
+        .await?;
+    let home = state.home().to_owned();
+    let detail = tokio::task::spawn_blocking(move || {
+        asset_ops::set_primary(&home, &uid, &asset_dir, &req.key)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(detail))
+}
+
+async fn upload_asset_preview(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+    mut form: Multipart,
+) -> HttpResult<impl IntoResponse> {
+    let mut file_name = String::from("preview.png");
+    let mut file_bytes = None;
+    let mut make_primary = false;
+    while let Some(field) = form
+        .next_field()
+        .await
+        .map_err(|e| HttpError(e.status(), e.body_text()))?
+    {
+        match field.name() {
+            Some("file") => {
+                if let Some(n) = field.file_name() {
+                    file_name = n.to_owned();
+                }
+                file_bytes = Some(
+                    field
+                        .bytes()
+                        .await
+                        .map_err(|e| HttpError(e.status(), e.body_text()))?,
+                );
+            }
+            Some("set_primary") => {
+                let text = field
+                    .text()
+                    .await
+                    .map_err(|e| HttpError(e.status(), e.body_text()))?;
+                make_primary = text.trim().eq_ignore_ascii_case("true") || text.trim() == "1";
+            }
+            _ => {}
+        }
+    }
+    let bytes = file_bytes.ok_or_else(|| HttpError::bad("缺少例图文件字段 file"))?;
+    let uid_for_dir = uid.clone();
+    let asset_dir = state
+        .with_store(move |s| s.asset_directory(&uid_for_dir))
+        .await?;
+    let home = state.home().to_owned();
+    let detail = tokio::task::spawn_blocking(move || {
+        asset_ops::save_extra_preview(&home, &uid, &asset_dir, &file_name, &bytes, make_primary)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok((StatusCode::CREATED, Json(detail)))
+}
+
+async fn delete_asset_preview(
+    State(state): State<AppState>,
+    Path((uid, name)): Path<(AssetUid, String)>,
+) -> HttpResult<impl IntoResponse> {
+    let uid_for_dir = uid.clone();
+    let asset_dir = state
+        .with_store(move |s| s.asset_directory(&uid_for_dir))
+        .await?;
+    let home = state.home().to_owned();
+    let detail = tokio::task::spawn_blocking(move || {
+        asset_ops::remove_extra_preview(&home, &uid, &asset_dir, &name)
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
+    Ok(Json(detail))
 }
 
 /// 资产包内的预览图与载荷只读流，与项目媒体共用目录围栏与 Range 处理。

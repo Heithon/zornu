@@ -2,6 +2,28 @@
 
 export type ArchiveImportRequest = { archive_path: string, };
 
+export type AssetDetailInfo = {
+/**
+ * 资产包在本机母库中的绝对目录路径。
+ */
+storage_dir: string,
+/**
+ * 当前生效的主图键（无例图时为 `None`）。
+ */
+primary_key?: string | null,
+/**
+ * 全部可查看并支持设为主图的例图列表。
+ */
+previews: Array<AssetPreviewItem>,
+/**
+ * 包内各相对路径文件的字节大小。
+ */
+file_sizes: Record<string, number>,
+/**
+ * `dependencies.lock` 中锁定的子资产列表。
+ */
+dependencies: Array<AssetUid>, };
+
 export type AssetFile = { path: SafeRelPath, blake3: string, };
 
 export type AssetFilter = { "role": Selection<AssetRole> } | { "form": Selection<AssetForm> } | { "modality": Selection<Modality> } | { "category": Selection<Category> } | { "tags": Selection<ControlledTag> } | { "project_use": Selection<boolean> };
@@ -77,6 +99,28 @@ execution?: Execution | null,
  * 包内文件相对路径与 BLAKE3 摘要。
  */
 files: Array<AssetFile>, };
+
+export type AssetPreviewItem = {
+/**
+ * 例图唯一键（如 `"previews/preview.png"`、`"files/albedo.png"` 或 `"extra/shot.png"`）。
+ */
+key: string,
+/**
+ * 展示名称。
+ */
+label: string,
+/**
+ * 来源：`"package"`（包内自带）或 `"extra"`（用户补充例图）。
+ */
+source: string,
+/**
+ * 可直接用于 `<img>` 的相对 URL。
+ */
+url: string,
+/**
+ * 当前是否为资产卡片的封面主图。
+ */
+is_primary: boolean, };
 
 export type AssetRole = "material" | "template" | "skill" | "generator" | "controller" | "tool";
 
@@ -280,6 +324,8 @@ export type RegisterRequest = { folder_path: string, };
 
 export type Requirements = { runtimes: Array<string>, env_os: Array<string>, };
 
+export type RevealAssetRequest = { rel_path?: SafeRelPath | null, };
+
 export type SafeRelPath = string;
 
 export type SearchRequest = { query?: string | null, role?: AssetRole | null, form?: AssetForm | null, modality?: Modality | null, category?: Category | null, tags?: Array<ControlledTag> | null, filters?: Array<AssetFilter> | null, match_mode?: MatchMode | null, limit?: number | null, offset?: number | null, };
@@ -287,6 +333,12 @@ export type SearchRequest = { query?: string | null, role?: AssetRole | null, fo
 export type SecretFinding = { file: string, line: number, variable: string, field_name: string, suggested_env: string, replacement: string, redacted_preview: string, };
 
 export type Selection<T> = { "is": T } | { "any": Array<T> } | { "all": Array<T> } | { "exclude": Array<T> };
+
+export type SetPrimaryPreviewRequest = {
+/**
+ * 目标例图 `key`；传空字符串表示恢复默认封面顺序。
+ */
+key: string, };
 
 export type Shape2d = { "tool": "pin", x: NormalizedCoord, y: NormalizedCoord, } | { "tool": "rect", x: NormalizedCoord, y: NormalizedCoord, w: NormalizedCoord, h: NormalizedCoord, } | { "tool": "arrow", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, } | { "tool": "pen", points: Array<[NormalizedCoord, NormalizedCoord]>, } | { "tool": "eyedropper", x: NormalizedCoord, y: NormalizedCoord, hex: HexColor, luminance_pct: number, } | { "tool": "ruler", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, pixel_len: number, frame_ratio_pct: number, };
 

@@ -16,7 +16,8 @@ export function AssetGrid() {
   const layout = useStore((s) => s.layout);
   const scale = useStore((s) => s.scale);
   const selectedUid = useStore((s) => s.selectedUid);
-  const { pickAsset, resetFilters, openModal } = useStore.getState();
+  const modal = useStore((s) => s.modal);
+  const { openAssetDetail, resetFilters, openModal } = useStore.getState();
   const base = useMemo(() => searchBase(query, filters, matchMode), [query, filters, matchMode]);
   const result = useInfiniteSearch(base);
   const stats = useStats(base).data;
@@ -27,11 +28,6 @@ export function AssetGrid() {
   useEffect(() => {
     document.documentElement.style.setProperty("--grid-min", GRID_MIN[scale - 1] ?? "232px");
   }, [scale]);
-
-  useEffect(() => {
-    const [first] = list;
-    if (first && selectedUid === null) pickAsset(uidOf(first));
-  }, [list, selectedUid, pickAsset]);
 
   const { hasNextPage, isFetchingNextPage, fetchNextPage } = result;
   useEffect(() => {
@@ -127,7 +123,11 @@ export function AssetGrid() {
             const rm = ROLE_META[a.role];
             const tags = a.tags.map((t) => t.slice(t.indexOf(":") + 1));
             return (
-              <div key={uid} className={`list-row ${selectedUid === uid ? "selected" : ""}`} onClick={() => pickAsset(uid)}>
+              <div
+                key={uid}
+                className={`list-row ${modal === "asset" && selectedUid === uid ? "selected" : ""}`}
+                onClick={() => openAssetDetail(uid)}
+              >
                 <div className="list-name-cell">
                   <div className="list-thumb">
                     <AssetThumb uid={uid} shape={shapeOf(a)} scrub />
@@ -195,7 +195,11 @@ export function AssetGrid() {
         const fm = FORM_META[a.form];
         const rm = ROLE_META[a.role];
         return (
-          <article key={uid} className={`asset-card ${selectedUid === uid ? "selected" : ""}`} onClick={() => pickAsset(uid)}>
+          <article
+            key={uid}
+            className={`asset-card ${modal === "asset" && selectedUid === uid ? "selected" : ""}`}
+            onClick={() => openAssetDetail(uid)}
+          >
             <div className="card-preview">
               <AssetThumb uid={uid} shape={shapeOf(a)} scrub />
               <span className="badge-overlay tl">

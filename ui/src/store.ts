@@ -5,7 +5,7 @@ import type { FeedbackAnchor, MatchMode, ProjectEntry } from "./types/generated"
 
 export type View = "assets" | "project";
 export type AnnTool = "browse" | "pin" | "rect" | "arrow" | "pen" | "eyedropper" | "ruler" | "pin3d";
-export type ModalName = "import" | "keys" | "feedback" | "picker" | "spotlight" | "index" | "settings";
+export type ModalName = "import" | "keys" | "feedback" | "picker" | "spotlight" | "index" | "settings" | "asset";
 export type VpMode = "model" | "image" | "axis" | "3d" | "rig" | "quad";
 
 /** 尚未提交的批注草稿；提交后由后端分配序号并落盘双图。 */
@@ -68,6 +68,7 @@ interface Store {
   layout: "grid" | "list";
   scale: number;
   selectedUid: string | null;
+  coverRev: number;
   inspTab: "spec" | "guide";
   vpMode: VpMode | null;
   modal: ModalName | null;
@@ -103,7 +104,9 @@ interface Store {
   toggleMatchMode: () => void;
   setLayout: (layout: "grid" | "list") => void;
   setScale: (scale: number) => void;
-  pickAsset: (uid: string) => void;
+  pickAsset: (uid: string | null) => void;
+  openAssetDetail: (uid: string) => void;
+  bumpCoverRev: () => void;
   setInspTab: (tab: "spec" | "guide") => void;
   setVpMode: (mode: VpMode) => void;
 
@@ -145,6 +148,7 @@ export const useStore = create<Store>()((set, get) => ({
   layout: "grid",
   scale: 3,
   selectedUid: null,
+  coverRev: 0,
   inspTab: "guide",
   vpMode: null,
   modal: null,
@@ -244,6 +248,9 @@ export const useStore = create<Store>()((set, get) => ({
   setLayout: (layout) => set({ layout }),
   setScale: (scale) => set({ scale: Math.max(1, Math.min(5, scale)) }),
   pickAsset: (selectedUid) => set((s) => (s.selectedUid === selectedUid ? {} : { selectedUid, vpMode: null })),
+  openAssetDetail: (selectedUid) =>
+    set({ selectedUid, modal: "asset", vpMode: null, picker: null, filterPop: null }),
+  bumpCoverRev: () => set((s) => ({ coverRev: s.coverRev + 1 })),
   setInspTab: (inspTab) => set({ inspTab }),
   setVpMode: (vpMode) => set({ vpMode }),
 

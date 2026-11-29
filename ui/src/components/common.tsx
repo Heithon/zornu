@@ -131,18 +131,20 @@ export function AssetThumb({
   p?: number;
   scrub?: boolean;
 }) {
-  const [failedUid, setFailedUid] = useState<string | null>(null);
-  if (failedUid === uid) {
+  const coverRev = useStore((s) => s.coverRev);
+  const key = `${uid}@${coverRev}`;
+  const [failedKey, setFailedKey] = useState<string | null>(null);
+  if (failedKey === key) {
     return <PreviewCanvas shape={shape} p={p} scrub={scrub} />;
   }
   return (
     <img
       className="asset-cover-img"
-      src={assetPreviewUrl(uid)}
+      src={assetPreviewUrl(uid, coverRev)}
       alt=""
       loading="lazy"
       draggable={false}
-      onError={() => setFailedUid(uid)}
+      onError={() => setFailedKey(key)}
     />
   );
 }
