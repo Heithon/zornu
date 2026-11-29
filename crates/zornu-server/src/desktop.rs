@@ -68,7 +68,10 @@ fn write_stored_config(home: &Path, check_updates: bool, app_window: bool) -> Re
 }
 
 fn resolve_dirs(override_root: Option<&Path>) -> Result<ShellDirs> {
-    if let Some(root) = override_root {
+    let env_sandbox = env::var_os("ZORNU_DESKTOP_SANDBOX")
+        .filter(|v| !v.is_empty())
+        .map(PathBuf::from);
+    if let Some(root) = override_root.or(env_sandbox.as_deref()) {
         let dirs = ShellDirs {
             desktop: root.join("Desktop"),
             start_menu: root.join("StartMenu"),

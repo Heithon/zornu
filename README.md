@@ -73,7 +73,7 @@ just setup
 just dev
 ```
 
-Vite 开发工作台默认运行在 `http://127.0.0.1:4261`。运行 `just serve` 可构建前端并启动内嵌工作台（默认 `http://127.0.0.1:4260`），提供：
+Vite 开发工作台默认运行在 `http://127.0.0.1:4261`（代理至开发后端 `http://127.0.0.1:4270`，与本机正式安装的 `4260` 端口及正式 `ZORNU_HOME` 互不干扰）。运行 `just serve` 可在隔离沙盒目录 `.tmp/dev-home` 构建并启动开发态内嵌工作台（`http://127.0.0.1:4270`）；直接运行正式版 `zornu serve` 默认监听 `http://127.0.0.1:4260`，提供：
 - `GET /api/health`：服务状态与版本号
 - `GET /schemas/asset.schema.json`：标准资产包清单 JSON Schema
 - `GET /schemas/zornu.schema.json`：外部项目索引与阶段看板 `zornu.json` JSON Schema

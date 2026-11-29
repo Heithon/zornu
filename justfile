@@ -37,11 +37,24 @@ bench-search:
 dev:
     pnpm --dir ui dev
 
+[unix]
+dev-api:
+    ZORNU_HOME=.tmp/dev-home ZORNU_DESKTOP_SANDBOX=.tmp/dev-desktop cargo run --locked -p zornu-cli -- serve --port 4270
+
+[windows]
+dev-api:
+    set "ZORNU_HOME=.tmp\dev-home" && set "ZORNU_DESKTOP_SANDBOX=.tmp\dev-desktop" && cargo run --locked -p zornu-cli -- serve --port 4270
+
 build-ui:
     pnpm --dir ui build
 
+[unix]
 serve: build-ui
-    cargo run --locked -p zornu-cli --features embed-ui -- serve
+    ZORNU_HOME=.tmp/dev-home ZORNU_DESKTOP_SANDBOX=.tmp/dev-desktop cargo run --locked -p zornu-cli --features embed-ui -- serve --port 4270
+
+[windows]
+serve: build-ui
+    set "ZORNU_HOME=.tmp\dev-home" && set "ZORNU_DESKTOP_SANDBOX=.tmp\dev-desktop" && cargo run --locked -p zornu-cli --features embed-ui -- serve --port 4270
 
 build-single: build-ui
     cargo build --locked -p zornu-cli --features embed-ui --release
