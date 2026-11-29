@@ -183,6 +183,69 @@ pub(crate) fn index_manifest(
     Ok(())
 }
 
+/// 在原地编辑资产元数据或文档后，同步刷新 `assets`、受控标签关联与 `assets_fts` 索引。
+pub(crate) fn update_indexed_manifest(
+    tx: &rusqlite::Transaction<'_>,
+    search_id: i64,
+    asset: &AssetManifest,
+    manifest: &str,
+    content_hash: &str,
+) -> Result<()> {
+    let uid = format!("{}@{}", asset.id, asset.version);
+    tx.execute(
+        "UPDATE assets
+         SET name = ?2->>'name',
+             role = ?2->>'role',
+             category = ?2->>'category',
+             summary = ?2->>'summary',
+             manifest_json = ?2,
+             content_hash = ?3
+         WHERE uid = ?1",
+        params![uid, manifest, content_hash],
+    )?;
+    tx.execute("DELETE FROM asset_tags WHERE asset_uid = ?1", [&uid])?;
+
+    let raw_tags = serde_json::to_string(&asset.tags)?;
+    let tag_query = format!(
+        "WITH resolved AS ({RESOLVE_TAGS}),
+              searchable AS (SELECT tag AS term FROM resolved UNION SELECT value AS term FROM json_each(?))
+         SELECT coalesce((SELECT json_group_array(tag) FROM resolved), '[]'),
+                coalesce((SELECT group_concat(term, ' ') FROM searchable), '')"
+    );
+    let (tags, tags_text): (String, String) = tx
+        .prepare_cached(&tag_query)?
+        .query_row(params![raw_tags, raw_tags], |r| Ok((r.get(0)?, r.get(1)?)))?;
+    tx.prepare_cached(
+        "INSERT INTO controlled_tags(tag, facet)
+         SELECT value, substr(value, 1, instr(value, ':') - 1) FROM json_each(?1) WHERE true
+         ON CONFLICT(tag) DO NOTHING",
+    )?
+    .execute([&tags])?;
+    tx.prepare_cached(
+        "INSERT INTO asset_tags(asset_uid, tag) SELECT ?1, value FROM json_each(?2)",
+    )?
+    .execute(params![uid, tags])?;
+
+    tx.execute("DELETE FROM assets_fts WHERE rowid = ?1", [search_id])?;
+    tx.prepare_cached(
+        "INSERT INTO assets_fts(rowid, uid, id, name, summary, tags_text, short_text)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7)",
+    )?
+    .execute(params![
+        search_id,
+        uid,
+        asset.id,
+        asset.name,
+        asset.summary,
+        tags_text,
+        short_fts_text(&format!(
+            "{}\n{}\n{}\n{tags_text}",
+            asset.id, asset.name, asset.summary
+        ))
+    ])?;
+    Ok(())
+}
+
 /// 列出分面标签词条（`builtin_only = true` 仅返回官方标准词表，否则包含当前库内已使用的扩展标签），先按使用量再按名称排序。
 pub fn list_tags(
     conn: &Connection,

@@ -100,6 +100,8 @@ execution?: Execution | null,
  */
 files: Array<AssetFile>, };
 
+export type AssetMetadataPatch = { name?: string | null, summary?: string | null, role?: AssetRole | null, category?: Category | null, tags?: Array<ControlledTag> | null, guide?: string | null, };
+
 export type AssetPreviewItem = {
 /**
  * 例图唯一键（如 `"previews/preview.png"`、`"files/albedo.png"` 或 `"extra/shot.png"`）。

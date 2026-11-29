@@ -2,6 +2,7 @@ import type { UploadEntry } from "../lib/dropFiles";
 import type {
   AssetDetailInfo,
   AssetManifest,
+  AssetMetadataPatch,
   AssetStats,
   AssetSummary,
   ControlledTag,
@@ -93,6 +94,8 @@ export const api = {
   },
   deleteAsset: (uid: string) =>
     request<undefined>(`/api/assets/${seg(uid)}/package`, { method: "DELETE", headers: { "x-zornu-ui": "1" } }),
+  updateAssetMetadata: (uid: string, patch: AssetMetadataPatch) =>
+    request<AssetManifest>(`/api/assets/${seg(uid)}/metadata`, uiJson(patch)),
   revealAsset: (uid: string, rel_path?: SafeRelPath | null) =>
     request<undefined>(`/api/assets/${seg(uid)}/reveal`, uiJson(rel_path ? { rel_path } : {})),
   setPrimaryPreview: (uid: string, key: string) =>

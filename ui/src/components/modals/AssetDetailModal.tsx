@@ -11,8 +11,10 @@ import {
   Image as ImageIcon,
   KeyRound,
   Layers,
+  Maximize2,
   Music,
   Pause,
+  Pencil,
   Play,
   Plus,
   Repeat,
@@ -33,14 +35,42 @@ import {
   useProjects,
   useProviders,
   useRefreshProject,
+  useTags,
 } from "../../api/queries";
 import { errorText } from "../../lib/format";
-import { FORM_META, MOD_META, ROLE_META, projectUses, shapeOf, tagLabel } from "../../lib/meta";
+import { CATEGORIES, FORM_META, MOD_META, ROLES, ROLE_META, projectUses, shapeOf, tagLabel } from "../../lib/meta";
 import { useStore } from "../../store";
-import type { AssetDetailInfo, AssetManifest, AssetPreviewItem } from "../../types/generated";
+import type {
+  AssetDetailInfo,
+  AssetManifest,
+  AssetMetadataPatch,
+  AssetPreviewItem,
+  AssetRole,
+  Category,
+  ControlledTag,
+  TagFacet,
+} from "../../types/generated";
 import { ModelView } from "../annotator/LazyModelView";
 import { OrbitPreview } from "../assets/AssetInspector";
 import { PreviewCanvas, Seg, copyText } from "../common";
+
+const TAG_FACETS: readonly TagFacet[] = ["题材", "风格", "氛围", "特性"];
+
+function normalizeTagInput(facet: TagFacet, raw: string): ControlledTag | null {
+  const trimmed = raw.trim();
+  if (!trimmed) return null;
+  const colonIdx = trimmed.indexOf(":") >= 0 ? trimmed.indexOf(":") : trimmed.indexOf("：");
+  if (colonIdx > 0) {
+    const maybeFacet = trimmed.slice(0, colonIdx).trim() as TagFacet;
+    const body = trimmed.slice(colonIdx + 1).trim();
+    if (TAG_FACETS.includes(maybeFacet) && body && !body.includes(":") && !body.includes("：")) {
+      return `${maybeFacet}:${body}`;
+    }
+  }
+  const cleanBody = trimmed.replace(/[:：]/g, "").trim();
+  if (!cleanBody) return null;
+  return `${facet}:${cleanBody}`;
+}
 
 const STATUS_TEXT = {
   unconfigured: "未配置",
@@ -163,6 +193,7 @@ function AssetStudioBody({
     useStore.getState();
   const projects = useProjects().data ?? [];
   const providers = useProviders().data ?? [];
+  const allTags = useTags().data ?? [];
   const guide = useGuide(uid, true);
 
   const fm = FORM_META[manifest.form];
@@ -233,6 +264,27 @@ function AssetStudioBody({
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [busyCover, setBusyCover] = useState(false);
+
+  /* 铅笔内联快速编辑状态：名称 / 规格说明与标签 / AGENT_GUIDE.md 文档 */
+  const [savingMeta, setSavingMeta] = useState(false);
+  const [editingName, setEditingName] = useState(false);
+  const [draftName, setDraftName] = useState(manifest.name);
+
+  const [editingSpec, setEditingSpec] = useState(false);
+  const [draftSummary, setDraftSummary] = useState(manifest.summary);
+  const [draftRole, setDraftRole] = useState<AssetRole>(manifest.role);
+  const [draftCategory, setDraftCategory] = useState<Category>(manifest.category);
+  const [draftTags, setDraftTags] = useState<ControlledTag[]>(manifest.tags);
+  const [tagFacet, setTagFacet] = useState<TagFacet>("风格");
+  const [tagInput, setTagInput] = useState("");
+
+  const [editingGuide, setEditingGuide] = useState(false);
+  const [draftGuide, setDraftGuide] = useState("");
+
+  const facetTagSuggestions = useMemo(
+    () => allTags.filter((t) => t.startsWith(`${tagFacet}:`) && !draftTags.includes(t)),
+    [allTags, tagFacet, draftTags],
+  );
 
   const joinBtnRef = useRef<HTMLButtonElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
@@ -369,6 +421,102 @@ function AssetStudioBody({
     }
   }
 
+  async function savePatch(patch: AssetMetadataPatch, okMsg: string): Promise<boolean> {
+    if (savingMeta) return false;
+    setSavingMeta(true);
+    try {
+      const updated = await api.updateAssetMetadata(uid, patch);
+      client.setQueryData(qk.manifest(uid), updated);
+      if (patch.guide !== undefined && patch.guide !== null) {
+        client.setQueryData(qk.guide(uid), patch.guide);
+      }
+      void client.invalidateQueries({ queryKey: qk.assetText(uid, "asset.json") });
+      void client.invalidateQueries({ queryKey: ["search"] });
+      void client.invalidateQueries({ queryKey: ["stats"] });
+      void client.invalidateQueries({ queryKey: qk.tags });
+      toast(okMsg);
+      return true;
+    } catch (error) {
+      toast(`保存失败：${errorText(error)}`);
+      return false;
+    } finally {
+      setSavingMeta(false);
+    }
+  }
+
+  function startEditName() {
+    setDraftName(manifest.name);
+    setEditingName(true);
+  }
+
+  async function commitName() {
+    const next = draftName.trim();
+    if (!next) {
+      toast("资产名称不能为空");
+      return;
+    }
+    if (next === manifest.name) {
+      setEditingName(false);
+      return;
+    }
+    if (await savePatch({ name: next }, "已更新资产名称")) {
+      setEditingName(false);
+    }
+  }
+
+  function startEditSpec() {
+    setDraftSummary(manifest.summary);
+    setDraftRole(manifest.role);
+    setDraftCategory(manifest.category);
+    setDraftTags([...manifest.tags]);
+    setTagInput("");
+    setEditingSpec(true);
+  }
+
+  function addDraftTag(): ControlledTag[] {
+    const parsed = normalizeTagInput(tagFacet, tagInput);
+    if (!parsed) return draftTags;
+    setTagInput("");
+    if (draftTags.includes(parsed)) return draftTags;
+    const next = [...draftTags, parsed];
+    setDraftTags(next);
+    return next;
+  }
+
+  async function commitSpec() {
+    const nextSummary = draftSummary.trim();
+    if (!nextSummary) {
+      toast("资产说明不能为空");
+      return;
+    }
+    const finalTags = tagInput.trim() ? addDraftTag() : draftTags;
+    if (
+      await savePatch(
+        {
+          summary: nextSummary,
+          role: draftRole,
+          category: draftCategory,
+          tags: finalTags,
+        },
+        "已更新资产说明与规格信息",
+      )
+    ) {
+      setEditingSpec(false);
+    }
+  }
+
+  function startEditGuide() {
+    if (guide.isPending) return;
+    setDraftGuide(guide.data ?? "");
+    setEditingGuide(true);
+  }
+
+  async function commitGuide() {
+    if (await savePatch({ guide: draftGuide }, "已保存 AGENT_GUIDE.md 文档")) {
+      setEditingGuide(false);
+    }
+  }
+
   return (
     <div className="asset-modal-shell">
       {/* 顶栏：身份胶囊 + 快捷动作 */}
@@ -383,7 +531,59 @@ function AssetStudioBody({
             <span>{rm.label}</span>
           </span>
           <span className="pill neutral">{MOD_META[manifest.modality]}</span>
-          <h2 className="asset-modal-title">{manifest.name}</h2>
+          {editingName ? (
+            <div className="inline-name-edit">
+              <input
+                type="text"
+                className="inline-name-input"
+                value={draftName}
+                autoFocus
+                disabled={savingMeta}
+                onChange={(e) => setDraftName(e.target.value)}
+                onKeyDown={(e) => {
+                  if (e.key === "Enter") {
+                    e.preventDefault();
+                    void commitName();
+                  } else if (e.key === "Escape") {
+                    e.stopPropagation();
+                    setEditingName(false);
+                  }
+                }}
+              />
+              <button
+                type="button"
+                className="btn btn-primary btn-sm"
+                style={{ height: 26, padding: "0 8px" }}
+                disabled={savingMeta || !draftName.trim()}
+                title="保存名称 (Enter)"
+                onClick={() => void commitName()}
+              >
+                <Check className="lu-xs" />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                style={{ width: 26, height: 26 }}
+                disabled={savingMeta}
+                title="取消 (Esc)"
+                onClick={() => setEditingName(false)}
+              >
+                <X className="lu-xs" />
+              </button>
+            </div>
+          ) : (
+            <>
+              <h2 className="asset-modal-title">{manifest.name}</h2>
+              <button
+                type="button"
+                className="pencil-btn"
+                title="修改资产名称"
+                onClick={startEditName}
+              >
+                <Pencil className="lu-xs" />
+              </button>
+            </>
+          )}
           <span className="mono asset-modal-ver">v{manifest.version}</span>
           <button
             type="button"
@@ -555,6 +755,13 @@ function AssetStudioBody({
                 guideText={guide.data ?? ""}
                 loading={guide.isPending}
                 dependencies={detail?.dependencies ?? []}
+                editing={editingGuide}
+                draftGuide={draftGuide}
+                saving={savingMeta}
+                onChangeDraft={setDraftGuide}
+                onStartEdit={startEditGuide}
+                onCancelEdit={() => setEditingGuide(false)}
+                onSaveEdit={() => void commitGuide()}
                 onOpenAsset={openAssetDetail}
               />
             ) : activeStage === "axis" || activeStage === "quad" ? (
@@ -702,48 +909,253 @@ function AssetStudioBody({
           <div className="asset-side-scroll">
             {rightTab === "spec" && (
               <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
-                <p style={{ fontSize: 12.5, lineHeight: 1.55, color: "var(--ink-2)", margin: 0 }}>{manifest.summary}</p>
+                {editingSpec ? (
+                  <div className="asset-meta-editor">
+                    <div>
+                      <label className="meta-field-label">资产说明</label>
+                      <textarea
+                        className="meta-textarea"
+                        rows={3}
+                        value={draftSummary}
+                        autoFocus
+                        disabled={savingMeta}
+                        placeholder="一句话描述资产用途与适用场景…"
+                        onChange={(e) => setDraftSummary(e.target.value)}
+                        onKeyDown={(e) => {
+                          if ((e.ctrlKey || e.metaKey) && e.key === "Enter") {
+                            e.preventDefault();
+                            void commitSpec();
+                          } else if (e.key === "Escape") {
+                            e.stopPropagation();
+                            setEditingSpec(false);
+                          }
+                        }}
+                      />
+                    </div>
 
-                {manifest.tags.length > 0 && (
-                  <div style={{ display: "flex", flexWrap: "wrap", gap: 5 }}>
-                    {manifest.tags.map((tag) => {
-                      const colon = tag.indexOf(":");
-                      const facet = colon > 0 ? tag.slice(0, colon) : "";
-                      const dim =
-                        facet === "题材"
-                          ? "domain"
-                          : facet === "风格"
-                            ? "style"
-                            : facet === "氛围"
-                              ? "mood"
-                              : facet === "特性"
-                                ? "spec"
-                                : null;
-                      return (
-                        <button
-                          key={tag}
-                          type="button"
-                          className="micro-tag"
-                          style={{ cursor: dim ? "pointer" : "default" }}
-                          title={dim ? `按「${tag}」筛选资产库` : tag}
-                          onClick={() => {
-                            if (!dim) return;
-                            closeModal();
-                            openAssets();
-                            toggleValue(dim, tag);
-                          }}
+                    <div className="meta-grid-2">
+                      <div>
+                        <label className="meta-field-label">角色类型</label>
+                        <select
+                          className="meta-select"
+                          value={draftRole}
+                          disabled={savingMeta}
+                          onChange={(e) => setDraftRole(e.target.value as AssetRole)}
                         >
-                          {tagLabel(tag)}
+                          {ROLES.map((r) => (
+                            <option key={r} value={r}>
+                              {ROLE_META[r].label}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                      <div>
+                        <label className="meta-field-label">所属分类</label>
+                        <select
+                          className="meta-select"
+                          value={draftCategory}
+                          disabled={savingMeta}
+                          onChange={(e) => setDraftCategory(e.target.value as Category)}
+                        >
+                          {CATEGORIES.map((c) => (
+                            <option key={c} value={c}>
+                              {c}
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    </div>
+
+                    <div>
+                      <label className="meta-field-label">受控标签</label>
+                      {draftTags.length > 0 && (
+                        <div style={{ display: "flex", flexWrap: "wrap", gap: 4, marginBottom: 6 }}>
+                          {draftTags.map((tag) => (
+                            <span key={tag} className="meta-tag-chip">
+                              <span>{tag}</span>
+                              <button
+                                type="button"
+                                disabled={savingMeta}
+                                title="移除标签"
+                                onClick={() => setDraftTags((prev) => prev.filter((x) => x !== tag))}
+                              >
+                                <X className="lu-xs" />
+                              </button>
+                            </span>
+                          ))}
+                        </div>
+                      )}
+                      <div style={{ display: "flex", gap: 5 }}>
+                        <select
+                          className="meta-select"
+                          style={{ width: 70, flexShrink: 0 }}
+                          value={tagFacet}
+                          disabled={savingMeta}
+                          onChange={(e) => setTagFacet(e.target.value as TagFacet)}
+                        >
+                          {TAG_FACETS.map((f) => (
+                            <option key={f} value={f}>
+                              {f}
+                            </option>
+                          ))}
+                        </select>
+                        <input
+                          type="text"
+                          list="asset-edit-tag-options"
+                          className="meta-input"
+                          value={tagInput}
+                          disabled={savingMeta}
+                          placeholder="输入或选择词条，回车添加…"
+                          onChange={(e) => setTagInput(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              addDraftTag();
+                            } else if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setEditingSpec(false);
+                            }
+                          }}
+                        />
+                        <datalist id="asset-edit-tag-options">
+                          {facetTagSuggestions.map((t) => (
+                            <option key={t} value={tagLabel(t)}>
+                              {t}
+                            </option>
+                          ))}
+                        </datalist>
+                        <button
+                          type="button"
+                          className="btn btn-soft btn-sm"
+                          style={{ height: 27, padding: "0 7px", flexShrink: 0 }}
+                          disabled={savingMeta || !tagInput.trim()}
+                          title="添加标签"
+                          onClick={() => addDraftTag()}
+                        >
+                          <Plus className="lu-xs" />
                         </button>
-                      );
-                    })}
+                      </div>
+                    </div>
+
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginTop: 2 }}>
+                      <span style={{ fontSize: 10.5, color: "var(--ink-3)" }}>Ctrl+Enter 保存</span>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-soft btn-sm"
+                          style={{ height: 25, padding: "0 8px", fontSize: 11 }}
+                          disabled={savingMeta}
+                          onClick={() => setEditingSpec(false)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          style={{ height: 25, padding: "0 9px", fontSize: 11 }}
+                          disabled={savingMeta || !draftSummary.trim()}
+                          onClick={() => void commitSpec()}
+                        >
+                          <Check className="lu-xs" />
+                          <span>{savingMeta ? "保存中…" : "保存"}</span>
+                        </button>
+                      </div>
+                    </div>
                   </div>
+                ) : (
+                  <>
+                    <div>
+                      <div className="editable-block-head" style={{ marginBottom: 4 }}>
+                        <span className="editable-block-label">资产说明</span>
+                        <button
+                          type="button"
+                          className="pencil-btn with-label"
+                          title="修改资产说明、角色、分类与受控标签"
+                          onClick={startEditSpec}
+                        >
+                          <Pencil className="lu-xs" />
+                          <span>编辑</span>
+                        </button>
+                      </div>
+                      <p style={{ fontSize: 12.5, lineHeight: 1.55, color: "var(--ink-2)", margin: 0 }}>
+                        {manifest.summary}
+                      </p>
+                    </div>
+
+                    {manifest.tags.length > 0 ? (
+                      <div style={{ display: "flex", flexWrap: "wrap", alignItems: "center", gap: 5 }}>
+                        {manifest.tags.map((tag) => {
+                          const colon = tag.indexOf(":");
+                          const facet = colon > 0 ? tag.slice(0, colon) : "";
+                          const dim =
+                            facet === "题材"
+                              ? "domain"
+                              : facet === "风格"
+                                ? "style"
+                                : facet === "氛围"
+                                  ? "mood"
+                                  : facet === "特性"
+                                    ? "spec"
+                                    : null;
+                          return (
+                            <button
+                              key={tag}
+                              type="button"
+                              className="micro-tag"
+                              style={{ cursor: dim ? "pointer" : "default" }}
+                              title={dim ? `按「${tag}」筛选资产库` : tag}
+                              onClick={() => {
+                                if (!dim) return;
+                                closeModal();
+                                openAssets();
+                                toggleValue(dim, tag);
+                              }}
+                            >
+                              {tagLabel(tag)}
+                            </button>
+                          );
+                        })}
+                        <button
+                          type="button"
+                          className="pencil-btn"
+                          style={{ width: 20, height: 20, minWidth: 20 }}
+                          title="编辑标签"
+                          onClick={startEditSpec}
+                        >
+                          <Pencil className="lu-xs" />
+                        </button>
+                      </div>
+                    ) : (
+                      <button
+                        type="button"
+                        className="pencil-btn with-label"
+                        style={{ alignSelf: "flex-start" }}
+                        onClick={startEditSpec}
+                      >
+                        <Plus className="lu-xs" />
+                        <span>添加标签</span>
+                      </button>
+                    )}
+                  </>
                 )}
 
                 <dl className="spec-grid">
                   <div className="spec-row">
                     <dt>所属分类</dt>
-                    <dd>{manifest.category}</dd>
+                    <dd style={{ display: "inline-flex", alignItems: "center", gap: 4 }}>
+                      <span>{manifest.category}</span>
+                      {!editingSpec && (
+                        <button
+                          type="button"
+                          className="pencil-btn"
+                          style={{ width: 20, height: 20, minWidth: 20 }}
+                          title="修改所属分类与角色"
+                          onClick={startEditSpec}
+                        >
+                          <Pencil className="lu-xs" />
+                        </button>
+                      )}
+                    </dd>
                   </div>
                   {manifest.parent_uid && (
                     <div className="spec-row">
@@ -950,17 +1362,98 @@ function AssetStudioBody({
             )}
 
             {rightTab === "guide" && (
-              <div className="code-block mono" style={{ maxHeight: "none" }}>
-                {guide.isPending ? "读取 AGENT_GUIDE.md…" : guide.data}
-                {guide.data && (
-                  <button
-                    type="button"
-                    className="code-copy"
-                    onClick={() => void copyText(guide.data, "已复制 AGENT_GUIDE.md")}
-                  >
-                    <Copy className="lu lu-sm" />
-                    <span>复制</span>
-                  </button>
+              <div style={{ display: "flex", flexDirection: "column", gap: 8 }}>
+                <div className="editable-block-head">
+                  <span className="editable-block-label mono">AGENT_GUIDE.md</span>
+                  <div style={{ display: "flex", alignItems: "center", gap: 5 }}>
+                    {!editingGuide && (
+                      <button
+                        type="button"
+                        className="pencil-btn with-label"
+                        disabled={guide.isPending}
+                        title="快速修改 AGENT_GUIDE.md 文档"
+                        onClick={startEditGuide}
+                      >
+                        <Pencil className="lu-xs" />
+                        <span>编辑</span>
+                      </button>
+                    )}
+                    {activeStage !== "guide" && (
+                      <button
+                        type="button"
+                        className="pencil-btn with-label"
+                        disabled={guide.isPending}
+                        title="切换到左侧宽屏视图检视或编辑文档"
+                        onClick={() => {
+                          setStageTab("guide");
+                          if (!editingGuide) startEditGuide();
+                        }}
+                      >
+                        <Maximize2 className="lu-xs" />
+                        <span>宽屏</span>
+                      </button>
+                    )}
+                    {!editingGuide && guide.data && (
+                      <button
+                        type="button"
+                        className="pencil-btn with-label"
+                        onClick={() => void copyText(guide.data, "已复制 AGENT_GUIDE.md")}
+                      >
+                        <Copy className="lu-xs" />
+                        <span>复制</span>
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {editingGuide ? (
+                  <div style={{ display: "flex", flexDirection: "column", gap: 7 }}>
+                    <textarea
+                      className="right-guide-editor mono"
+                      value={draftGuide}
+                      autoFocus
+                      disabled={savingMeta}
+                      placeholder="编写资产的 AI 使用规范、目录约定与注意事项（Markdown）…"
+                      onChange={(e) => setDraftGuide(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "s" || e.key === "Enter")) {
+                          e.preventDefault();
+                          void commitGuide();
+                        } else if (e.key === "Escape") {
+                          e.stopPropagation();
+                          setEditingGuide(false);
+                        }
+                      }}
+                    />
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between" }}>
+                      <span style={{ fontSize: 10.5, color: "var(--ink-3)" }}>Ctrl+S 保存 · Esc 取消</span>
+                      <div style={{ display: "flex", gap: 6 }}>
+                        <button
+                          type="button"
+                          className="btn btn-soft btn-sm"
+                          style={{ height: 25, padding: "0 8px", fontSize: 11 }}
+                          disabled={savingMeta}
+                          onClick={() => setEditingGuide(false)}
+                        >
+                          取消
+                        </button>
+                        <button
+                          type="button"
+                          className="btn btn-primary btn-sm"
+                          style={{ height: 25, padding: "0 9px", fontSize: 11 }}
+                          disabled={savingMeta}
+                          onClick={() => void commitGuide()}
+                        >
+                          <Check className="lu-xs" />
+                          <span>{savingMeta ? "保存中…" : "保存"}</span>
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="code-block mono" style={{ maxHeight: "none" }}>
+                    {guide.isPending ? "读取 AGENT_GUIDE.md…" : guide.data}
+                  </div>
                 )}
               </div>
             )}
@@ -1339,18 +1832,32 @@ function CodeAssetStage({
   );
 }
 
-/** 技能规范（Skill）与多资产工作流模板（Template）全屏阅读视图。 */
+/** 技能规范（Skill）与多资产工作流模板（Template）全屏阅读与快速编辑视图。 */
 function GuideAssetStage({
   manifest,
   guideText,
   loading,
   dependencies,
+  editing,
+  draftGuide,
+  saving,
+  onChangeDraft,
+  onStartEdit,
+  onCancelEdit,
+  onSaveEdit,
   onOpenAsset,
 }: {
   manifest: AssetManifest;
   guideText: string;
   loading: boolean;
   dependencies: string[];
+  editing: boolean;
+  draftGuide: string;
+  saving: boolean;
+  onChangeDraft: (next: string) => void;
+  onStartEdit: () => void;
+  onCancelEdit: () => void;
+  onSaveEdit: () => void;
   onOpenAsset: (uid: string) => void;
 }) {
   return (
@@ -1376,24 +1883,83 @@ function GuideAssetStage({
           </div>
         </div>
       )}
-      <div className="asset-doc-paper">
-        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", marginBottom: 12 }}>
+      <div className={`asset-doc-paper ${editing ? "editing" : ""}`}>
+        <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 12 }}>
           <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
             AGENT_GUIDE.md · {manifest.role === "skill" ? "AI 创作技能规范" : "使用说明与集成规范"}
           </span>
-          {guideText && (
-            <button
-              type="button"
-              className="btn btn-soft btn-sm"
-              style={{ height: 24, padding: "0 8px", fontSize: 11 }}
-              onClick={() => void copyText(guideText, "已复制全文")}
-            >
-              <Copy className="lu lu-sm" />
-              <span>复制全文</span>
-            </button>
-          )}
+          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+            {editing ? (
+              <>
+                <span style={{ fontSize: 11, color: "var(--ink-3)", marginRight: 4 }}>Ctrl+S 保存 · Esc 取消</span>
+                <button
+                  type="button"
+                  className="btn btn-soft btn-sm"
+                  style={{ height: 24, padding: "0 8px", fontSize: 11 }}
+                  disabled={saving}
+                  onClick={onCancelEdit}
+                >
+                  取消
+                </button>
+                <button
+                  type="button"
+                  className="btn btn-primary btn-sm"
+                  style={{ height: 24, padding: "0 9px", fontSize: 11 }}
+                  disabled={saving}
+                  onClick={onSaveEdit}
+                >
+                  <Check className="lu lu-sm" />
+                  <span>{saving ? "保存中…" : "保存文档"}</span>
+                </button>
+              </>
+            ) : (
+              <>
+                <button
+                  type="button"
+                  className="pencil-btn with-label"
+                  disabled={loading}
+                  title="修改 AGENT_GUIDE.md 文档内容"
+                  onClick={onStartEdit}
+                >
+                  <Pencil className="lu-xs" />
+                  <span>编辑文档</span>
+                </button>
+                {guideText && (
+                  <button
+                    type="button"
+                    className="btn btn-soft btn-sm"
+                    style={{ height: 24, padding: "0 8px", fontSize: 11 }}
+                    onClick={() => void copyText(guideText, "已复制全文")}
+                  >
+                    <Copy className="lu lu-sm" />
+                    <span>复制全文</span>
+                  </button>
+                )}
+              </>
+            )}
+          </div>
         </div>
-        <pre className="asset-doc-pre mono">{loading ? "正在读取 AGENT_GUIDE.md…" : guideText}</pre>
+        {editing ? (
+          <textarea
+            className="asset-doc-editor mono"
+            value={draftGuide}
+            autoFocus
+            disabled={saving}
+            placeholder="编写资产的 AI 使用规范、目录约定、参数说明与注意事项（Markdown）…"
+            onChange={(e) => onChangeDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if ((e.ctrlKey || e.metaKey) && (e.key.toLowerCase() === "s" || e.key === "Enter")) {
+                e.preventDefault();
+                onSaveEdit();
+              } else if (e.key === "Escape") {
+                e.stopPropagation();
+                onCancelEdit();
+              }
+            }}
+          />
+        ) : (
+          <pre className="asset-doc-pre mono">{loading ? "正在读取 AGENT_GUIDE.md…" : guideText}</pre>
+        )}
       </div>
     </div>
   );

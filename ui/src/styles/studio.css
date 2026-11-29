@@ -2602,6 +2602,13 @@ kbd {
   background: var(--card-bg);
   box-shadow: inset 0 0 0 1px var(--hairline);
 }
+.asset-doc-paper.editing {
+  flex: 1;
+  min-height: 360px;
+  display: flex;
+  flex-direction: column;
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+}
 .asset-doc-pre {
   margin: 0;
   white-space: pre-wrap;
@@ -2609,6 +2616,174 @@ kbd {
   font-size: 12px;
   line-height: 1.65;
   color: var(--ink);
+}
+.asset-doc-editor {
+  flex: 1;
+  width: 100%;
+  min-height: 320px;
+  resize: vertical;
+  padding: 10px 12px;
+  border-radius: 7px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--panel-bg);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.65;
+  outline: none;
+}
+.asset-doc-editor:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+
+/* 资产名称、说明、标签与文档的铅笔内联快速编辑组件 */
+.pencil-btn {
+  height: 24px;
+  min-width: 24px;
+  padding: 0 5px;
+  border-radius: 5px;
+  color: var(--ink-3);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 520;
+  flex-shrink: 0;
+  transition: background 0.14s, color 0.14s, box-shadow 0.14s;
+}
+.pencil-btn.with-label {
+  padding: 0 7px;
+  background: var(--well);
+  color: var(--ink-2);
+}
+.pencil-btn:hover:not(:disabled) {
+  background: var(--card-sel-bg);
+  color: var(--brand);
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+}
+.pencil-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.inline-name-edit {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+.inline-name-input {
+  height: 28px;
+  width: min(280px, 34vw);
+  padding: 0 9px;
+  border-radius: 6px;
+  border: 1px solid var(--brand);
+  background: var(--panel-bg);
+  color: var(--ink);
+  font-size: 14px;
+  font-weight: 620;
+  outline: none;
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+
+.editable-block-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+.editable-block-label {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--ink-3);
+}
+
+.asset-meta-editor {
+  padding: 10px 11px;
+  border-radius: 8px;
+  background: var(--panel-bg);
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.meta-field-label {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  margin-bottom: 3px;
+  display: block;
+}
+.meta-textarea,
+.right-guide-editor {
+  width: 100%;
+  padding: 7px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-size: 12px;
+  line-height: 1.5;
+  resize: vertical;
+  outline: none;
+}
+.right-guide-editor {
+  min-height: 280px;
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+.meta-textarea:focus,
+.right-guide-editor:focus {
+  border-color: var(--brand);
+  box-shadow: 0 0 0 2px var(--brand-soft);
+}
+.meta-grid-2 {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 7px;
+}
+.meta-select,
+.meta-input {
+  width: 100%;
+  height: 27px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--hairline-strong);
+  background: var(--card-bg);
+  color: var(--ink);
+  font-size: 11.5px;
+  outline: none;
+}
+.meta-select:focus,
+.meta-input:focus {
+  border-color: var(--brand);
+}
+.meta-tag-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  height: 21px;
+  padding: 0 4px 0 7px;
+  border-radius: 5px;
+  background: var(--card-bg);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+  font-size: 11px;
+  color: var(--ink-2);
+}
+.meta-tag-chip button {
+  width: 15px;
+  height: 15px;
+  border-radius: 3px;
+  color: var(--ink-3);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.meta-tag-chip button:hover {
+  background: var(--well-hover);
+  color: var(--danger);
 }
 
 /* 右侧信息操控栏 */

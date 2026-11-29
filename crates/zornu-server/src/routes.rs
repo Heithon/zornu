@@ -12,9 +12,10 @@ use axum::{
 use serde_json::Value;
 use zornu_core::db;
 use zornu_types::{
-    AssetUid, CheckpointId, CheckpointRequest, DesktopSettingsPatch, FeedbackAnchor, FeedbackQuery,
-    InspectRequest, LaunchEntryRequest, ProjectIndexRequest, RegisterRequest, RevealAssetRequest,
-    SafeRelPath, SearchRequest, SetPrimaryPreviewRequest, StageAssetRequest, TagsRequest, ToolCall,
+    AssetMetadataPatch, AssetUid, CheckpointId, CheckpointRequest, DesktopSettingsPatch,
+    FeedbackAnchor, FeedbackQuery, InspectRequest, LaunchEntryRequest, ProjectIndexRequest,
+    RegisterRequest, RevealAssetRequest, SafeRelPath, SearchRequest, SetPrimaryPreviewRequest,
+    StageAssetRequest, TagsRequest, ToolCall,
 };
 
 use crate::{
@@ -35,6 +36,7 @@ pub(crate) fn router() -> Router<AppState> {
             get(desktop_settings).post(update_desktop_settings),
         )
         .route("/api/assets/{uid}/package", delete(delete_asset))
+        .route("/api/assets/{uid}/metadata", post(update_asset_metadata))
         .route("/api/assets/{uid}/reveal", post(reveal_asset))
         .route(
             "/api/assets/{uid}/primary-preview",
@@ -526,6 +528,17 @@ async fn delete_asset(
         .await
         .map_err(anyhow::Error::from)?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+async fn update_asset_metadata(
+    State(state): State<AppState>,
+    Path(uid): Path<AssetUid>,
+    Json(patch): Json<AssetMetadataPatch>,
+) -> HttpResult<impl IntoResponse> {
+    let updated = state
+        .with_store(move |s| s.update_asset(&uid, &patch))
+        .await?;
+    Ok(Json(updated))
 }
 
 async fn reveal_asset(

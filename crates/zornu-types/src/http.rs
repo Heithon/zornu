@@ -278,3 +278,21 @@ pub struct RevealAssetRequest {
     #[ts(optional = nullable)]
     pub rel_path: Option<SafeRelPath>,
 }
+
+/// 快速编辑已入库资产的名称、简介、角色、分类、受控标签或 `AGENT_GUIDE.md` 文档。
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct AssetMetadataPatch {
+    #[ts(optional = nullable)]
+    pub name: Option<String>,
+    #[ts(optional = nullable)]
+    pub summary: Option<String>,
+    #[ts(optional = nullable)]
+    pub role: Option<AssetRole>,
+    #[ts(optional = nullable)]
+    pub category: Option<Category>,
+    #[ts(optional = nullable)]
+    pub tags: Option<Vec<ControlledTag>>,
+    #[ts(optional = nullable)]
+    pub guide: Option<String>,
+}

@@ -533,6 +533,26 @@ mod tests {
         let removed = remove_extra_preview(&home, &uid, &asset_dir, "custom_shot.png").unwrap();
         assert_eq!(removed.previews.len(), 2);
 
+        let updated = store
+            .update_asset(
+                &uid,
+                &zornu_types::AssetMetadataPatch {
+                    name: Some("Updated Kit Name".into()),
+                    summary: Some("Updated concise summary".into()),
+                    guide: Some("# Updated Guide\n\nDetailed workflow steps.\n".into()),
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+        assert_eq!(updated.name, "Updated Kit Name");
+        assert_eq!(
+            store.read_guide(&uid).unwrap(),
+            "# Updated Guide\n\nDetailed workflow steps.\n"
+        );
+        let zip_out = tmp.path().join("exported.zornu.zip");
+        store.export_archive(&uid, &zip_out).unwrap();
+        assert!(zip_out.is_file());
+
         store.delete_asset(&uid).unwrap();
         cleanup_cover_dir(&home, &uid);
         assert!(store.asset_directory(&uid).is_err());
