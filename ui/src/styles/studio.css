@@ -1580,19 +1580,19 @@ kbd {
   font-size: 12px;
 }
 
-/* 右栏：圆点串联阶段时间轴（对齐手绘草图右侧 o — 纵向时间轴） */
+/* 右栏：圆点串联阶段时间轴（默认单行折叠、仅选中展开详情） */
 .cp-timeline {
   position: relative;
   display: flex;
   flex-direction: column;
-  gap: 9px;
-  padding-left: 22px;
+  gap: 6px;
+  padding-left: 20px;
 }
 .cp-spine {
   position: absolute;
-  left: 6px;
-  top: 14px;
-  bottom: 14px;
+  left: 5.5px;
+  top: 12px;
+  bottom: 12px;
   width: 1.5px;
   background: var(--hairline-strong);
 }
@@ -1601,17 +1601,21 @@ kbd {
 }
 .cp-dot {
   position: absolute;
-  left: -22px;
-  top: 12px;
-  width: 13px;
-  height: 13px;
+  left: -18.5px;
+  top: 11px;
+  width: 9px;
+  height: 9px;
   border-radius: 50%;
   background: var(--panel-bg);
   box-shadow: inset 0 0 0 2px var(--ink-4);
-  transition: box-shadow 0.18s, background 0.18s, transform 0.18s;
+  transition: box-shadow 0.16s, background 0.16s, transform 0.16s;
   z-index: 1;
 }
 .cp-node-wrap.active .cp-dot {
+  left: -20px;
+  top: 11px;
+  width: 12px;
+  height: 12px;
   background: var(--card-bg);
   box-shadow: inset 0 0 0 3.5px var(--brand);
   transform: scale(1.06);
@@ -1626,12 +1630,72 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  transition: background 0.16s, box-shadow 0.16s;
+  transition: background 0.15s, box-shadow 0.15s;
 }
-.cp-node-card:hover { box-shadow: var(--shadow-card); }
+.cp-node-card.compact {
+  padding: 6px 9px;
+  border-radius: 7px;
+  background: transparent;
+  box-shadow: inset 0 0 0 1px var(--hairline);
+}
+.cp-node-card:hover {
+  background: var(--card-bg);
+  box-shadow: var(--shadow-card);
+}
 .cp-node-wrap.active .cp-node-card {
   background: var(--card-sel-bg);
   box-shadow: var(--shadow-selected);
+}
+
+/* 未选中节点的单行紧凑头部 */
+.cp-compact-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+}
+.cp-compact-code {
+  font-size: 10.5px;
+  font-weight: 600;
+  color: var(--ink-3);
+  flex-shrink: 0;
+}
+.cp-compact-title {
+  flex: 1;
+  min-width: 0;
+  font-size: 12px;
+  font-weight: 540;
+  color: var(--ink-2);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cp-node-card.compact:hover .cp-compact-title {
+  color: var(--ink);
+}
+.cp-compact-meta {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  flex-shrink: 0;
+}
+.cp-compact-ann {
+  height: 16px;
+  min-width: 16px;
+  padding: 0 4px;
+  border-radius: 4px;
+  background: var(--brand-soft);
+  box-shadow: inset 0 0 0 1px var(--brand-border);
+  color: var(--brand);
+  font-size: 10px;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.cp-compact-time {
+  font-size: 10px;
+  color: var(--ink-4);
 }
 .cp-node-top {
   display: flex;
@@ -1731,6 +1795,95 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: 18px;
+}
+
+/* 项目右栏上下独立滚动分区：上时间轴（占更多空间 + 悬浮置顶/触底按钮）、下批注清单 */
+.insp-split-panes {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.insp-pane-timeline {
+  position: relative;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.insp-pane-timeline.expanded {
+  flex: 1 1 0%;
+}
+.insp-pane-timeline.with-feedback {
+  flex: 62 1 0%;
+  min-height: 180px;
+}
+.insp-pane-feedback {
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  box-shadow: inset 0 1px 0 var(--hairline-strong);
+  background: var(--panel-bg);
+}
+.insp-pane-feedback.has-items {
+  flex: 38 1 0%;
+  min-height: 156px;
+}
+.insp-pane-feedback.empty {
+  flex: 0 0 auto;
+}
+.insp-pane-head {
+  padding: 11px 18px 7px;
+  display: flex;
+  align-items: center;
+  flex-shrink: 0;
+}
+.insp-pane-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 18px 14px;
+}
+.insp-pane-scroll.has-float-nav {
+  padding-bottom: 42px;
+}
+.insp-pane-feedback.empty .insp-pane-scroll {
+  flex: 0 0 auto;
+  overflow-y: visible;
+  padding-bottom: 12px;
+}
+
+.timeline-float-nav {
+  position: absolute;
+  right: 14px;
+  bottom: 10px;
+  z-index: 4;
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--card-bg);
+  box-shadow: var(--shadow-card), 0 0 0 1px var(--hairline-strong);
+}
+.timeline-jump-btn {
+  width: 24px;
+  height: 24px;
+  border-radius: 5px;
+  color: var(--ink-2);
+  background: transparent;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: background 0.14s, color 0.14s, opacity 0.14s;
+}
+.timeline-jump-btn:hover:not(:disabled) {
+  background: var(--card-sel-bg);
+  color: var(--brand);
+}
+.timeline-jump-btn:disabled {
+  opacity: 0.32;
+  cursor: default;
 }
 
 .insp-viewport {

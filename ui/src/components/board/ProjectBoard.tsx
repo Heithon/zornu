@@ -1,5 +1,5 @@
-import { LayoutGrid, Plus, Send, Star, X } from "lucide-react";
-import { lazy, Suspense, useEffect, useRef } from "react";
+import { ArrowDownToLine, ArrowUpToLine, LayoutGrid, Plus, Send, Star, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, projectFileUrl } from "../../api/client";
 import { useManifest, useRefreshProject } from "../../api/queries";
 import { drawLinkTile } from "../../lib/draw";
@@ -250,11 +250,47 @@ export function ProjectRightRail() {
   const { setRightTab, selectCheckpoint, select, selectItem, requestSeek, removeDraft, clearDrafts, openModal, openAssets, toast } =
     useStore.getState();
   const refresh = useRefreshProject();
+
+  const timelineScrollRef = useRef<HTMLDivElement>(null);
+  const [canScrollUp, setCanScrollUp] = useState(false);
+  const [canScrollDown, setCanScrollDown] = useState(false);
+  const [timelineOverflow, setTimelineOverflow] = useState(false);
+
+  const syncTimelineScroll = useCallback(() => {
+    const el = timelineScrollRef.current;
+    if (!el) return;
+    const maxTop = el.scrollHeight - el.clientHeight;
+    setTimelineOverflow(maxTop > 8);
+    setCanScrollUp(el.scrollTop > 10);
+    setCanScrollDown(maxTop - el.scrollTop > 10);
+  }, []);
+
+  const cpCount = board?.cps.length ?? 0;
+  const activeCpId = board?.cp?.id ?? null;
+
+  useEffect(() => {
+    syncTimelineScroll();
+    const el = timelineScrollRef.current;
+    if (!el || typeof ResizeObserver === "undefined") return;
+    const ro = new ResizeObserver(() => syncTimelineScroll());
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [cpCount, activeCpId, tab, syncTimelineScroll]);
+
   if (!board) return <div className="insp-scroll" />;
   const { project, cps, cp, anns, notes } = board;
   const id = project.manifest.project_id;
   const assets = project.manifest.assets;
   const pending = assets.filter((a) => a.state === "pending").length;
+
+  const jumpTimelineTop = () => {
+    timelineScrollRef.current?.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const jumpTimelineBottom = () => {
+    const el = timelineScrollRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: "smooth" });
+  };
 
   const focus = (a: AnnView) => {
     selectItem(a.itemId);
@@ -312,47 +348,89 @@ export function ProjectRightRail() {
           />
         </div>
       </div>
-      <div className="insp-scroll">
-        {tab === "timeline" ? (
-          <>
-            <div>
-              <div className="sec-label" style={{ padding: "0 2px 8px" }}>
-                <span>阶段记录</span>
+      {tab === "timeline" ? (
+        <div className="insp-split-panes">
+          {/* 上半区：独立滚动的阶段时间轴（占据更多纵向空间，默认折叠仅选中展开，含置顶/触底悬浮跳转） */}
+          <section className={`insp-pane-timeline ${cp && anns.length > 0 ? "with-feedback" : "expanded"}`}>
+            <div className="insp-pane-head">
+              <div className="sec-label" style={{ width: "100%" }}>
+                <span>阶段记录 ({cps.length})</span>
+                {cp && (
+                  <span className="mono" style={{ color: "var(--ink-3)", fontWeight: 500 }}>
+                    当前 {cpCode(cp, cps)}
+                  </span>
+                )}
               </div>
+            </div>
+
+            <div
+              ref={timelineScrollRef}
+              className={`insp-pane-scroll ${timelineOverflow ? "has-float-nav" : ""}`}
+              onScroll={syncTimelineScroll}
+            >
               {cps.length ? (
                 <div className="cp-timeline">
                   <div className="cp-spine" />
                   {cps.map((node, index) => {
+                    const isActive = node.id === cp?.id;
                     const openNotes = notes.filter((n) => n.checkpoint_id === node.id && n.status === "open").length;
+                    const isUnread = node.id === project.unread_checkpoint_id;
                     return (
-                      <div key={node.id} className={`cp-node-wrap ${node.id === cp?.id ? "active" : ""}`}>
+                      <div key={node.id} className={`cp-node-wrap ${isActive ? "active" : "collapsed"}`}>
                         <span className="cp-dot" />
-                        <button type="button" className="cp-node-card" onClick={() => selectCheckpoint(index === 0 ? null : node.id)}>
-                          <div className="cp-node-top">
-                            <span className="mono" style={{ fontWeight: 600, color: "var(--ink-2)" }}>
-                              {cpCode(node, cps)} · {relTime(node.created_at)}
-                            </span>
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
-                              {openNotes > 0 && (
-                                <span
-                                  className="pill neutral mono"
-                                  style={{ height: 17, padding: "0 5px", fontSize: 10, color: "var(--brand)" }}
-                                >
-                                  {openNotes} 批注
+                        <button
+                          type="button"
+                          className={`cp-node-card ${isActive ? "" : "compact"}`}
+                          onClick={() => selectCheckpoint(index === 0 ? null : node.id)}
+                        >
+                          {isActive ? (
+                            <>
+                              <div className="cp-node-top">
+                                <span className="mono" style={{ fontWeight: 600, color: "var(--ink-2)" }}>
+                                  {cpCode(node, cps)} · {relTime(node.created_at)}
                                 </span>
-                              )}
-                              {node.id === project.unread_checkpoint_id && <span className="dot pulse" style={{ background: "var(--brand)" }} />}
-                              <span
-                                title={node.starred ? "里程碑节点" : "普通节点"}
-                                style={{ color: node.starred ? "var(--warn)" : "var(--ink-4)", display: "inline-flex" }}
-                              >
-                                <Star className="lu lu-sm" />
+                                <span style={{ display: "inline-flex", alignItems: "center", gap: 5 }}>
+                                  {openNotes > 0 && (
+                                    <span
+                                      className="pill neutral mono"
+                                      style={{ height: 17, padding: "0 5px", fontSize: 10, color: "var(--brand)" }}
+                                    >
+                                      {openNotes} 批注
+                                    </span>
+                                  )}
+                                  {isUnread && <span className="dot pulse" style={{ background: "var(--brand)" }} />}
+                                  <span
+                                    title={node.starred ? "里程碑节点" : "普通节点"}
+                                    style={{ color: node.starred ? "var(--warn)" : "var(--ink-4)", display: "inline-flex" }}
+                                  >
+                                    <Star className="lu lu-sm" />
+                                  </span>
+                                </span>
+                              </div>
+                              <div className="cp-node-title">{node.title}</div>
+                              {node.summary && <div className="cp-node-desc">{node.summary}</div>}
+                              <div className="cp-node-counts mono">{counts(node)}</div>
+                            </>
+                          ) : (
+                            <div className="cp-compact-row">
+                              <span className="cp-compact-code mono">{cpCode(node, cps)}</span>
+                              <span className="cp-compact-title" title={node.title}>
+                                {node.title}
                               </span>
-                            </span>
-                          </div>
-                          <div className="cp-node-title">{node.title}</div>
-                          <div className="cp-node-desc">{node.summary}</div>
-                          <div className="cp-node-counts mono">{counts(node)}</div>
+                              <span className="cp-compact-meta">
+                                {openNotes > 0 && (
+                                  <span className="cp-compact-ann mono" title={`${openNotes} 条待处理批注`}>
+                                    {openNotes}
+                                  </span>
+                                )}
+                                {isUnread && <span className="dot pulse" style={{ background: "var(--brand)" }} />}
+                                {node.starred && (
+                                  <Star className="lu-xs" style={{ color: "var(--warn)", flexShrink: 0 }} />
+                                )}
+                                <span className="cp-compact-time mono">{relTime(node.created_at)}</span>
+                              </span>
+                            </div>
+                          )}
                         </button>
                       </div>
                     );
@@ -364,9 +442,36 @@ export function ProjectRightRail() {
                 </div>
               )}
             </div>
-            {cp && (
-              <div>
-                <div className="sec-label" style={{ padding: "2px 2px 6px" }}>
+
+            {timelineOverflow && (
+              <div className="timeline-float-nav" role="group" aria-label="时间轴快速定位">
+                <button
+                  type="button"
+                  className="timeline-jump-btn"
+                  disabled={!canScrollUp}
+                  title="一键跳到顶部最新处"
+                  onClick={jumpTimelineTop}
+                >
+                  <ArrowUpToLine className="lu-sm" />
+                </button>
+                <button
+                  type="button"
+                  className="timeline-jump-btn"
+                  disabled={!canScrollDown}
+                  title="一键跳到底部最早节点"
+                  onClick={jumpTimelineBottom}
+                >
+                  <ArrowDownToLine className="lu-sm" />
+                </button>
+              </div>
+            )}
+          </section>
+
+          {/* 下半区：独立滚动的当前阶段批注清单 */}
+          {cp && (
+            <section className={`insp-pane-feedback ${anns.length > 0 ? "has-items" : "empty"}`}>
+              <div className="insp-pane-head">
+                <div className="sec-label" style={{ width: "100%" }}>
                   <span>
                     {cpCode(cp, cps)} 批注清单 ({anns.length})
                   </span>
@@ -383,6 +488,9 @@ export function ProjectRightRail() {
                     )}
                   </span>
                 </div>
+              </div>
+
+              <div className="insp-pane-scroll">
                 {anns.length ? (
                   <div className="fb-card-list">
                     {anns.map((a) => {
@@ -428,14 +536,16 @@ export function ProjectRightRail() {
                     })}
                   </div>
                 ) : (
-                  <div style={{ padding: "11px 12px", borderRadius: 8, background: "var(--well)", fontSize: 11.5, color: "var(--ink-3)" }}>
+                  <div style={{ padding: "10px 12px", borderRadius: 8, background: "var(--well)", fontSize: 11.5, color: "var(--ink-3)" }}>
                     点选画面、音频波形或 3D 模型即可添加修改标记。
                   </div>
                 )}
               </div>
-            )}
-          </>
-        ) : (
+            </section>
+          )}
+        </div>
+      ) : (
+        <div className="insp-scroll">
           <div className="mounted-stack">
             {assets.map((record) => {
               const status =
@@ -458,8 +568,8 @@ export function ProjectRightRail() {
               </div>
             )}
           </div>
-        )}
-      </div>
+        </div>
+      )}
       <div className="insp-foot">
         {tab === "timeline" ? (
           <button type="button" className="btn btn-primary" onClick={() => openModal("feedback")}>
