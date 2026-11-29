@@ -3,7 +3,6 @@ use std::{
     collections::BTreeMap,
     env, fs, io,
     path::{Path, PathBuf},
-    process::Command,
 };
 
 use axum::{
@@ -11,7 +10,10 @@ use axum::{
     response::{IntoResponse, Response},
 };
 use cap_std::{ambient_authority, fs::Dir};
-use zornu_types::{AssetDetailInfo, AssetPreviewItem, AssetUid, DependencyLock, SafeRelPath};
+use zornu_types::{
+    AssetDetailInfo, AssetPreviewItem, AssetUid, DependencyLock, RevealReceipt, SafeRelPath,
+    SystemPathTarget,
+};
 
 use crate::{
     error::{HttpError, HttpResult},
@@ -411,10 +413,161 @@ pub(crate) fn remove_extra_preview(
     Ok(build_detail(home, uid, asset_dir)?)
 }
 
+#[cfg(windows)]
+fn current_windows_desktop_name() -> Option<String> {
+    use std::ffi::c_void;
+    use windows_sys::Win32::System::{
+        StationsAndDesktops::{GetThreadDesktop, GetUserObjectInformationW, UOI_NAME},
+        Threading::GetCurrentThreadId,
+    };
+    let hdesk = unsafe { GetThreadDesktop(GetCurrentThreadId()) };
+    if hdesk.is_null() {
+        return None;
+    }
+    let mut buf = [0u16; 256];
+    let mut needed = 0u32;
+    let ok = unsafe {
+        GetUserObjectInformationW(
+            hdesk,
+            UOI_NAME,
+            buf.as_mut_ptr().cast::<c_void>(),
+            (buf.len() * std::mem::size_of::<u16>()) as u32,
+            &mut needed,
+        )
+    };
+    if ok == 0 {
+        return None;
+    }
+    let len = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+    Some(String::from_utf16_lossy(&buf[..len]))
+}
+
+#[cfg(windows)]
+fn shell_reveal_windows(dir: &Path, selected_file: Option<&Path>) -> Result<(), anyhow::Error> {
+    use std::{
+        ffi::OsStr,
+        os::windows::ffi::OsStrExt,
+        ptr::{null, null_mut},
+    };
+    use windows_sys::Win32::UI::{Shell::ShellExecuteW, WindowsAndMessaging::SW_SHOWNORMAL};
+
+    fn to_wide(s: &OsStr) -> Vec<u16> {
+        s.encode_wide().chain(std::iter::once(0)).collect()
+    }
+
+    let op = to_wide(OsStr::new("open"));
+    let rc = if let Some(file) = selected_file {
+        let explorer = env::var_os("SystemRoot")
+            .map(|root| Path::new(&root).join("explorer.exe"))
+            .unwrap_or_else(|| PathBuf::from("explorer.exe"));
+        let exe_w = to_wide(explorer.as_os_str());
+        let param_str = format!("/select,\"{}\"", file.display());
+        let param_w = to_wide(OsStr::new(&param_str));
+        unsafe {
+            ShellExecuteW(
+                null_mut(),
+                op.as_ptr(),
+                exe_w.as_ptr(),
+                param_w.as_ptr(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        }
+    } else {
+        let dir_w = to_wide(dir.as_os_str());
+        unsafe {
+            ShellExecuteW(
+                null_mut(),
+                op.as_ptr(),
+                dir_w.as_ptr(),
+                null(),
+                null(),
+                SW_SHOWNORMAL,
+            )
+        }
+    };
+    if (rc as isize) <= 32 {
+        anyhow::bail!(
+            "Windows ShellExecute 打开目录失败（状态码 {}）",
+            rc as isize
+        );
+    }
+    Ok(())
+}
+
+fn reveal_resolved_path(
+    canonical_dir: &Path,
+    selected_file: Option<&Path>,
+) -> HttpResult<RevealReceipt> {
+    let display_path = selected_file
+        .unwrap_or(canonical_dir)
+        .to_string_lossy()
+        .into_owned();
+
+    if env::var_os("ZORNU_NO_OPEN_EXPLORER").is_some_and(|v| v == "1") {
+        return Ok(RevealReceipt {
+            opened: true,
+            path: display_path,
+            reason: None,
+        });
+    }
+
+    #[cfg(windows)]
+    {
+        if let Some(desk) = current_windows_desktop_name()
+            && !desk.eq_ignore_ascii_case("Default")
+        {
+            return Ok(RevealReceipt {
+                opened: false,
+                path: display_path,
+                reason: Some(format!(
+                    "当前服务由隔离终端启动（虚拟桌面 {desk}），无法直接弹出资源管理器窗口"
+                )),
+            });
+        }
+        shell_reveal_windows(canonical_dir, selected_file)?;
+    }
+    #[cfg(target_os = "macos")]
+    {
+        use std::process::Command;
+        let mut cmd = Command::new("open");
+        if let Some(file) = selected_file {
+            cmd.arg("-R").arg(file);
+        } else {
+            cmd.arg(canonical_dir);
+        }
+        cmd.spawn().map_err(anyhow::Error::from)?;
+    }
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    {
+        use std::process::Command;
+        if env::var_os("DISPLAY").is_none() && env::var_os("WAYLAND_DISPLAY").is_none() {
+            return Ok(RevealReceipt {
+                opened: false,
+                path: display_path,
+                reason: Some("当前服务未连接图形桌面会话（无 DISPLAY / WAYLAND_DISPLAY）".into()),
+            });
+        }
+        let folder = selected_file
+            .and_then(Path::parent)
+            .unwrap_or(canonical_dir);
+        Command::new("xdg-open")
+            .arg(folder)
+            .spawn()
+            .map_err(anyhow::Error::from)?;
+    }
+
+    Ok(RevealReceipt {
+        opened: true,
+        path: display_path,
+        reason: None,
+    })
+}
+
 pub(crate) fn reveal_in_file_manager(
     asset_dir: &Path,
     rel_path: Option<&SafeRelPath>,
-) -> HttpResult<()> {
+) -> HttpResult<RevealReceipt> {
     let canonical = dunce::canonicalize(asset_dir).map_err(anyhow::Error::from)?;
     let selected_file = if let Some(rel) = rel_path {
         let target = dunce::canonicalize(canonical.join(rel.as_str()))
@@ -426,46 +579,30 @@ pub(crate) fn reveal_in_file_manager(
     } else {
         None
     };
+    reveal_resolved_path(&canonical, selected_file.as_deref())
+}
 
-    if env::var_os("ZORNU_NO_OPEN_EXPLORER").is_some_and(|v| v == "1") {
-        return Ok(());
-    }
-
-    #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        let mut cmd = Command::new("explorer.exe");
-        if let Some(file) = &selected_file {
-            cmd.arg(format!("/select,{}", file.display()));
-        } else {
-            cmd.arg(&canonical);
+pub(crate) fn reveal_system_target(
+    home: &Path,
+    target: SystemPathTarget,
+) -> HttpResult<RevealReceipt> {
+    match target {
+        SystemPathTarget::DataHome => {
+            fs::create_dir_all(home).map_err(anyhow::Error::from)?;
+            let canonical = dunce::canonicalize(home).map_err(anyhow::Error::from)?;
+            reveal_resolved_path(&canonical, None)
         }
-        cmd.creation_flags(0x0800_0000)
-            .spawn()
-            .map_err(anyhow::Error::from)?;
-    }
-    #[cfg(target_os = "macos")]
-    {
-        let mut cmd = Command::new("open");
-        if let Some(file) = &selected_file {
-            cmd.arg("-R").arg(file);
-        } else {
-            cmd.arg(&canonical);
+        SystemPathTarget::BinaryLocation => {
+            let exe = env::current_exe().map_err(anyhow::Error::from)?;
+            let canonical_exe = dunce::canonicalize(&exe).unwrap_or(exe);
+            let parent = canonical_exe
+                .parent()
+                .ok_or_else(|| HttpError::bad("无法解析程序所在目录"))?;
+            let canonical_dir =
+                dunce::canonicalize(parent).unwrap_or_else(|_| parent.to_path_buf());
+            reveal_resolved_path(&canonical_dir, Some(&canonical_exe))
         }
-        cmd.spawn().map_err(anyhow::Error::from)?;
     }
-    #[cfg(all(not(windows), not(target_os = "macos")))]
-    {
-        let folder = selected_file
-            .as_deref()
-            .and_then(Path::parent)
-            .unwrap_or(&canonical);
-        Command::new("xdg-open")
-            .arg(folder)
-            .spawn()
-            .map_err(anyhow::Error::from)?;
-    }
-    Ok(())
 }
 
 #[cfg(test)]

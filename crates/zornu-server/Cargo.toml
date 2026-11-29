@@ -29,6 +29,14 @@ zornu-core.workspace = true
 zornu-types.workspace = true
 zornu-worker.workspace = true
 
+[target.'cfg(windows)'.dependencies]
+windows-sys = { workspace = true, features = [
+    "Win32_System_StationsAndDesktops",
+    "Win32_System_Threading",
+    "Win32_UI_Shell",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
 [dev-dependencies]
 keyring.workspace = true
 tokio = { workspace = true, features = ["test-util"] }

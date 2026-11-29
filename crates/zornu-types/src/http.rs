@@ -279,6 +279,35 @@ pub struct RevealAssetRequest {
     pub rel_path: Option<SafeRelPath>,
 }
 
+/// 系统设置中允许一键在文件管理器中打开的受控本机路径目标。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(rename_all = "snake_case")]
+pub enum SystemPathTarget {
+    /// 中央资产母库目录（`ZORNU_HOME`）。
+    DataHome,
+    /// 当前运行的可执行程序所在目录（并选中程序文件）。
+    BinaryLocation,
+}
+
+/// 在系统文件管理器中打开受控本机运行路径请求。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct RevealSystemPathRequest {
+    pub target: SystemPathTarget,
+}
+
+/// 文件管理器打开结果回执（区分真实弹窗成功与隔离桌面受限回退）。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct RevealReceipt {
+    /// 是否已在用户可见桌面拉起系统文件管理器窗口。
+    pub opened: bool,
+    /// 目标目录或文件的规范化本机绝对路径。
+    pub path: String,
+    /// 未能直接拉起窗口时的环境原因说明。
+    #[ts(optional = nullable)]
+    pub reason: Option<String>,
+}
+
 /// 快速编辑已入库资产的名称、简介、角色、分类、受控标签或 `AGENT_GUIDE.md` 文档。
 #[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(deny_unknown_fields)]

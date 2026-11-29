@@ -14,8 +14,8 @@ use zornu_core::db;
 use zornu_types::{
     AssetMetadataPatch, AssetUid, CheckpointId, CheckpointRequest, DesktopSettingsPatch,
     FeedbackAnchor, FeedbackQuery, InspectRequest, LaunchEntryRequest, ProjectIndexRequest,
-    RegisterRequest, RevealAssetRequest, SafeRelPath, SearchRequest, SetPrimaryPreviewRequest,
-    StageAssetRequest, TagsRequest, ToolCall,
+    RegisterRequest, RevealAssetRequest, RevealSystemPathRequest, SafeRelPath, SearchRequest,
+    SetPrimaryPreviewRequest, StageAssetRequest, TagsRequest, ToolCall,
 };
 
 use crate::{
@@ -35,6 +35,7 @@ pub(crate) fn router() -> Router<AppState> {
             "/api/settings/desktop",
             get(desktop_settings).post(update_desktop_settings),
         )
+        .route("/api/settings/reveal", post(reveal_system_path))
         .route("/api/assets/{uid}/package", delete(delete_asset))
         .route("/api/assets/{uid}/metadata", post(update_asset_metadata))
         .route("/api/assets/{uid}/reveal", post(reveal_asset))
@@ -545,14 +546,26 @@ async fn reveal_asset(
     State(state): State<AppState>,
     Path(uid): Path<AssetUid>,
     Json(req): Json<RevealAssetRequest>,
-) -> HttpResult<StatusCode> {
+) -> HttpResult<impl IntoResponse> {
     let asset_dir = state.with_store(move |s| s.asset_directory(&uid)).await?;
-    tokio::task::spawn_blocking(move || {
+    let receipt = tokio::task::spawn_blocking(move || {
         asset_ops::reveal_in_file_manager(&asset_dir, req.rel_path.as_ref())
     })
     .await
     .map_err(anyhow::Error::from)??;
-    Ok(StatusCode::NO_CONTENT)
+    Ok(Json(receipt))
+}
+
+async fn reveal_system_path(
+    State(state): State<AppState>,
+    Json(req): Json<RevealSystemPathRequest>,
+) -> HttpResult<impl IntoResponse> {
+    let home = state.home().to_owned();
+    let receipt =
+        tokio::task::spawn_blocking(move || asset_ops::reveal_system_target(&home, req.target))
+            .await
+            .map_err(anyhow::Error::from)??;
+    Ok(Json(receipt))
 }
 
 async fn set_primary_preview(

@@ -4,6 +4,7 @@ import {
   ArrowUpFromLine,
   Check,
   Copy,
+  ExternalLink,
   FolderOpen,
   KeyRound,
   LayoutGrid,
@@ -34,7 +35,7 @@ import {
 import { anchorLabel, cpCode, errorText, itemLocation } from "../../lib/format";
 import { FORM_META, ROLE_META, ROLES, shapeOf, uidOf } from "../../lib/meta";
 import { useStore } from "../../store";
-import type { AssetRole, DesktopSettingsPatch, ProjectType } from "../../types/generated";
+import type { AssetRole, DesktopSettingsPatch, ProjectType, SystemPathTarget } from "../../types/generated";
 import { useBoard } from "../board";
 import { AssetThumb, Modal, Seg, copyText } from "../common";
 import { entryKey } from "../shell/StageHeader";
@@ -690,7 +691,19 @@ function SwitchRow({
   );
 }
 
-function PathInfoRow({ label, value }: { label: string; value: string }) {
+function PathInfoRow({
+  label,
+  value,
+  actionIcon: ActionIcon,
+  actionTitle,
+  onAction,
+}: {
+  label: string;
+  value: string;
+  actionIcon: LucideIcon;
+  actionTitle: string;
+  onAction: () => void;
+}) {
   return (
     <div
       style={{
@@ -720,6 +733,16 @@ function PathInfoRow({ label, value }: { label: string; value: string }) {
         </span>
         <button
           type="button"
+          className="pencil-btn with-label"
+          style={{ height: 22, padding: "0 6px", fontSize: 10.5, background: "var(--card-bg)" }}
+          title={actionTitle}
+          onClick={onAction}
+        >
+          <ActionIcon className="lu-xs" />
+          <span>打开</span>
+        </button>
+        <button
+          type="button"
           className="icon-btn"
           style={{ width: 22, height: 22, borderRadius: 5, flexShrink: 0 }}
           title="复制路径"
@@ -740,6 +763,19 @@ function SettingsBody() {
   const query = useDesktopSettings(open);
   const [busyKey, setBusyKey] = useState<keyof DesktopSettingsPatch | null>(null);
   const data = query.data;
+
+  async function openSystemPath(target: SystemPathTarget, label: string) {
+    try {
+      const res = await api.revealSystemPath(target);
+      if (res.opened) {
+        toast(`已在本地资源管理器打开${label}`);
+      } else {
+        await copyText(res.path, `当前服务由 AI 隔离终端启动，无法直接弹窗；已自动复制${label}路径`);
+      }
+    } catch (error) {
+      toast(`打开${label}失败：${errorText(error)}`);
+    }
+  }
 
   async function toggle(key: keyof DesktopSettingsPatch, next: boolean, onMsg: string, offMsg: string) {
     if (busyKey) return;
@@ -842,9 +878,27 @@ function SettingsBody() {
 
           <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
             <div style={fieldLabel}>本机运行路径</div>
-            <PathInfoRow label="资产母库" value={data.data_home} />
-            <PathInfoRow label="程序位置" value={data.binary_path} />
-            <PathInfoRow label="工作台地址" value={data.workbench_url} />
+            <PathInfoRow
+              label="资产母库"
+              value={data.data_home}
+              actionIcon={FolderOpen}
+              actionTitle="在本地资源管理器中打开资产母库目录"
+              onAction={() => void openSystemPath("data_home", "资产母库")}
+            />
+            <PathInfoRow
+              label="程序位置"
+              value={data.binary_path}
+              actionIcon={FolderOpen}
+              actionTitle="在本地资源管理器中打开所在目录并选中程序"
+              onAction={() => void openSystemPath("binary_location", "程序所在目录")}
+            />
+            <PathInfoRow
+              label="工作台地址"
+              value={data.workbench_url}
+              actionIcon={ExternalLink}
+              actionTitle="在新标签页中打开工作台"
+              onAction={() => window.open(data.workbench_url, "_blank", "noopener,noreferrer")}
+            />
           </div>
         </div>
       )}

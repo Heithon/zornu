@@ -3492,6 +3492,7 @@ dependencies = [
  "tempfile",
  "tokio",
  "toml",
+ "windows-sys 0.61.2",
  "zeroize",
  "zornu-core",
  "zornu-types",

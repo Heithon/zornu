@@ -23,10 +23,12 @@ import type {
   PackageReceipt,
   ProjectIndexRequest,
   ProjectSnapshot,
+  RevealReceipt,
   SafeRelPath,
   SearchRequest,
   SpatialProfile,
   StageAssetRequest,
+  SystemPathTarget,
   UpdateStatus,
 } from "../types/generated";
 
@@ -97,7 +99,7 @@ export const api = {
   updateAssetMetadata: (uid: string, patch: AssetMetadataPatch) =>
     request<AssetManifest>(`/api/assets/${seg(uid)}/metadata`, uiJson(patch)),
   revealAsset: (uid: string, rel_path?: SafeRelPath | null) =>
-    request<undefined>(`/api/assets/${seg(uid)}/reveal`, uiJson(rel_path ? { rel_path } : {})),
+    request<RevealReceipt>(`/api/assets/${seg(uid)}/reveal`, uiJson(rel_path ? { rel_path } : {})),
   setPrimaryPreview: (uid: string, key: string) =>
     request<AssetDetailInfo>(`/api/assets/${seg(uid)}/primary-preview`, uiJson({ key })),
   uploadAssetPreview: (uid: string, file: File, setPrimary = false) => {
@@ -160,6 +162,8 @@ export const api = {
   desktopSettings: () => request<DesktopSettings>("/api/settings/desktop", { headers: { "x-zornu-ui": "1" } }),
   updateDesktopSettings: (patch: DesktopSettingsPatch) =>
     request<DesktopSettings>("/api/settings/desktop", uiJson(patch)),
+  revealSystemPath: (target: SystemPathTarget) =>
+    request<RevealReceipt>("/api/settings/reveal", uiJson({ target })),
   providers: () => request<ProviderEntry[]>("/api/credentials/providers"),
   defineProvider: (definition: CredentialDefinition) =>
     request<CredentialReceipt>("/api/credentials/providers", uiJson({ definition })),

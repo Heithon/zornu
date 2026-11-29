@@ -307,8 +307,12 @@ function AssetStudioBody({
 
   async function revealFolder(relPath?: string) {
     try {
-      await api.revealAsset(uid, relPath ?? null);
-      toast(relPath ? `已在资源管理器定位 ${relPath}` : "已在本地资源管理器打开资产目录");
+      const res = await api.revealAsset(uid, relPath ?? null);
+      if (res.opened) {
+        toast(relPath ? `已在资源管理器定位 ${relPath}` : "已在本地资源管理器打开资产目录");
+      } else {
+        await copyText(res.path, "当前服务由 AI 隔离终端启动，无法直接弹窗；已自动复制本机路径");
+      }
     } catch (error) {
       toast(`打开目录失败：${errorText(error)}`);
     }

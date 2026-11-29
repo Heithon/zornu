@@ -328,6 +328,22 @@ export type Requirements = { runtimes: Array<string>, env_os: Array<string>, };
 
 export type RevealAssetRequest = { rel_path?: SafeRelPath | null, };
 
+export type RevealReceipt = {
+/**
+ * 是否已在用户可见桌面拉起系统文件管理器窗口。
+ */
+opened: boolean,
+/**
+ * 目标目录或文件的规范化本机绝对路径。
+ */
+path: string,
+/**
+ * 未能直接拉起窗口时的环境原因说明。
+ */
+reason?: string | null, };
+
+export type RevealSystemPathRequest = { target: SystemPathTarget, };
+
 export type SafeRelPath = string;
 
 export type SearchRequest = { query?: string | null, role?: AssetRole | null, form?: AssetForm | null, modality?: Modality | null, category?: Category | null, tags?: Array<ControlledTag> | null, filters?: Array<AssetFilter> | null, match_mode?: MatchMode | null, limit?: number | null, offset?: number | null, };
@@ -347,6 +363,8 @@ export type Shape2d = { "tool": "pin", x: NormalizedCoord, y: NormalizedCoord, }
 export type SpatialProfile = { unit_scale: number, up_axis: string, forward_axis: string, ground_offset: number, host_slots?: { [key in string]?: HostSlot } | null, };
 
 export type StageAssetRequest = { uid: AssetUid, note?: string | null, };
+
+export type SystemPathTarget = "data_home" | "binary_location";
 
 export type TagFacet = "题材" | "风格" | "氛围" | "特性";
 
