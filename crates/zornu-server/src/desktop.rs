@@ -159,8 +159,8 @@ fn entry_paths(dirs: &ShellDirs) -> (PathBuf, PathBuf, PathBuf) {
     #[cfg(windows)]
     {
         (
-            dirs.desktop.join("ZORNU 工作台.lnk"),
-            dirs.start_menu.join("ZORNU 工作台.lnk"),
+            dirs.desktop.join("ZORNU.lnk"),
+            dirs.start_menu.join("ZORNU.lnk"),
             dirs.startup.join("ZORNU Background Service.vbs"),
         )
     }
@@ -259,6 +259,8 @@ pub(crate) fn apply(
             install_shortcut(home, &bin, port, next_app_window, &desktop_path)?;
         } else {
             remove_entry(&desktop_path)?;
+            #[cfg(windows)]
+            let _ = remove_entry(&dirs.desktop.join("ZORNU 工作台.lnk"));
         }
     }
     if let Some(enable) = patch.start_menu_shortcut {
@@ -266,6 +268,8 @@ pub(crate) fn apply(
             install_shortcut(home, &bin, port, next_app_window, &menu_path)?;
         } else {
             remove_entry(&menu_path)?;
+            #[cfg(windows)]
+            let _ = remove_entry(&dirs.start_menu.join("ZORNU 工作台.lnk"));
         }
     }
     // Keep existing macOS/Linux shortcuts synchronized when app_window toggles.
@@ -485,7 +489,7 @@ fn install_shortcut(
         .unwrap_or_else(|| PathBuf::from(r"C:\Windows"));
     let wscript = sys_root.join(r"System32\wscript.exe");
 
-    let status = Command::new("powershell.exe")
+    let out = Command::new("powershell.exe")
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -497,7 +501,7 @@ fn install_shortcut(
              $sc.Arguments = '//B //NoLogo \"' + $env:ZORNU_OPEN_VBS + '\"'; \
              $sc.WorkingDirectory = $env:ZORNU_HOME_DIR; \
              $sc.IconLocation = $env:ZORNU_ICO_PATH + ',0'; \
-             $sc.Description = 'ZORNU 数字创作资产与多项目审阅工作台'; \
+             $sc.Description = 'ZORNU Digital Creation Workbench'; \
              $sc.Save()",
         ])
         .env("ZORNU_LNK_PATH", shortcut_path)
@@ -506,10 +510,15 @@ fn install_shortcut(
         .env("ZORNU_HOME_DIR", home)
         .env("ZORNU_ICO_PATH", ico_path)
         .creation_flags(0x0800_0000)
-        .status()
+        .output()
         .context("调用 WScript.Shell 创建快捷方式失败")?;
-    if !status.success() {
-        bail!("创建快捷方式失败：{}", shortcut_path.display());
+    if !out.status.success() {
+        let detail = String::from_utf8_lossy(&out.stderr);
+        bail!(
+            "创建快捷方式失败（{}）：{}",
+            shortcut_path.display(),
+            detail.trim()
+        );
     }
     Ok(())
 }

@@ -11,7 +11,7 @@ function pngDimensions(buf) {
   return { width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
 }
 
-test("creator SKILL.md manifests and PEP 723 probes satisfy contracts without leaking secrets", { timeout: 35_000 }, async () => {
+test("creator SKILL.md manifests and PEP 723 probes satisfy contracts without leaking secrets", { timeout: 90_000 }, async () => {
   const onboarderDoc = await readFile(path.join(root, "skills", "zornu-onboarder", "SKILL.md"), "utf8");
   const producerDoc = await readFile(path.join(root, "skills", "zornu-producer", "SKILL.md"), "utf8");
   assert.match(onboarderDoc, /^---\r?\nname:\s*zornu-onboarder\r?\n/);

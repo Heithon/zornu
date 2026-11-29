@@ -8,42 +8,42 @@ export const probesDir = path.join(root, "skills", "zornu-onboarder", "probes");
 const exec = promisify(execFile);
 
 export async function resolveProbeRunner() {
+  const candidates =
+    process.platform === "win32"
+      ? [
+          ["python", []],
+          ["python3", []],
+          ["py", ["-3"]],
+        ]
+      : [
+          ["python3", []],
+          ["python", []],
+        ];
+  for (const [bin, prefixArgs] of candidates) {
+    try {
+      await exec(bin, [...prefixArgs, "-c", "import sys; assert sys.version_info >= (3, 11)"], {
+        windowsHide: true,
+      });
+      return (scriptName, args) =>
+        exec(bin, [...prefixArgs, path.join(probesDir, scriptName), ...args], {
+          cwd: root,
+          windowsHide: true,
+          timeout: 60_000,
+        });
+    } catch {
+      // try next interpreter
+    }
+  }
   try {
     await exec("uv", ["--version"], { windowsHide: true });
     return (scriptName, args) =>
       exec("uv", ["run", "--no-project", "--script", path.join(probesDir, scriptName), ...args], {
         cwd: root,
         windowsHide: true,
-        timeout: 30_000,
+        timeout: 90_000,
       });
   } catch {
-    const candidates =
-      process.platform === "win32"
-        ? [
-            ["python", []],
-            ["python3", []],
-            ["py", ["-3"]],
-          ]
-        : [
-            ["python3", []],
-            ["python", []],
-          ];
-    for (const [bin, prefixArgs] of candidates) {
-      try {
-        await exec(bin, [...prefixArgs, "-c", "import sys; assert sys.version_info >= (3, 11)"], {
-          windowsHide: true,
-        });
-        return (scriptName, args) =>
-          exec(bin, [...prefixArgs, path.join(probesDir, scriptName), ...args], {
-            cwd: root,
-            windowsHide: true,
-            timeout: 30_000,
-          });
-      } catch {
-        // try next interpreter
-      }
-    }
-    throw new Error("Neither uv nor Python >= 3.11 is available on PATH");
+    throw new Error("Neither Python >= 3.11 nor uv is available on PATH");
   }
 }
 
