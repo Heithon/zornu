@@ -3427,7 +3427,7 @@ checksum = "29666d0abbfad1e3dc4dcf6144730dd3a3ab225bbbdac83319345b1b44ccfc1b"
 
 [[package]]
 name = "zornu-cli"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -3440,7 +3440,7 @@ dependencies = [
 
 [[package]]
 name = "zornu-core"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "blake3",
  "cap-fs-ext",
@@ -3473,7 +3473,7 @@ dependencies = [
 
 [[package]]
 name = "zornu-server"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "axum",
@@ -3501,7 +3501,7 @@ dependencies = [
 
 [[package]]
 name = "zornu-types"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "anyhow",
  "regex-lite",
@@ -3514,7 +3514,7 @@ dependencies = [
 
 [[package]]
 name = "zornu-worker"
-version = "0.4.1"
+version = "0.4.2"
 dependencies = [
  "aho-corasick",
  "cap-fs-ext",
