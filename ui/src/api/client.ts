@@ -8,6 +8,8 @@ import type {
   CredentialPromptEvent,
   CredentialReceipt,
   CredentialStatus,
+  DesktopSettings,
+  DesktopSettingsPatch,
   EntryReceipt,
   FeedbackNote,
   ImportReport,
@@ -126,6 +128,9 @@ export const api = {
   update: () => request<UpdateStatus>("/api/update"),
   checkUpdate: () => request<UpdateStatus>("/api/update/check", ui()),
   applyUpdate: () => request<UpdateStatus>("/api/update/apply", ui()),
+  desktopSettings: () => request<DesktopSettings>("/api/settings/desktop", { headers: { "x-zornu-ui": "1" } }),
+  updateDesktopSettings: (patch: DesktopSettingsPatch) =>
+    request<DesktopSettings>("/api/settings/desktop", uiJson(patch)),
   providers: () => request<ProviderEntry[]>("/api/credentials/providers"),
   defineProvider: (definition: CredentialDefinition) =>
     request<CredentialReceipt>("/api/credentials/providers", uiJson({ definition })),

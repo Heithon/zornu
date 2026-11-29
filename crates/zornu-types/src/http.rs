@@ -193,3 +193,40 @@ pub struct OnboardCommitRequest {
     #[ts(as = "Option<_>", optional)]
     pub strip_secrets: bool,
 }
+
+/// 本机桌面快捷方式、开始菜单入口、开机后台自启与自动更新状态。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+pub struct DesktopSettings {
+    /// 登录系统时在后台静默启动 `zornu serve`。
+    pub autostart: bool,
+    /// 桌面是否已创建「ZORNU 工作台」快捷方式。
+    pub desktop_shortcut: bool,
+    /// 开始菜单 / 启动台是否已创建「ZORNU 工作台」入口。
+    pub start_menu_shortcut: bool,
+    /// 点击快捷方式时是否优先以无地址栏的独立应用窗口打开。
+    pub app_window: bool,
+    /// 打开工作台时是否自动检查版本更新。
+    pub check_updates: bool,
+    /// 当前运行的可执行文件绝对路径。
+    pub binary_path: String,
+    /// 当前中央资产母库目录（`ZORNU_HOME`）。
+    pub data_home: String,
+    /// 当前工作台本机访问地址。
+    pub workbench_url: String,
+}
+
+/// 更新本机桌面入口、开机自启或版本自动检查偏好。
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct DesktopSettingsPatch {
+    #[ts(optional = nullable)]
+    pub autostart: Option<bool>,
+    #[ts(optional = nullable)]
+    pub desktop_shortcut: Option<bool>,
+    #[ts(optional = nullable)]
+    pub start_menu_shortcut: Option<bool>,
+    #[ts(optional = nullable)]
+    pub app_window: Option<bool>,
+    #[ts(optional = nullable)]
+    pub check_updates: Option<bool>,
+}

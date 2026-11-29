@@ -1,16 +1,20 @@
 import { useQueryClient } from "@tanstack/react-query";
 import {
+  AppWindow,
   ArrowUpFromLine,
   Check,
   Copy,
   FolderOpen,
   KeyRound,
   LayoutGrid,
+  Monitor,
   Moon,
   Plus,
+  Power,
   Rows3,
   Search,
   Send,
+  Settings,
   Terminal,
   Upload,
   X,
@@ -18,11 +22,19 @@ import {
 } from "lucide-react";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { ApiError, api } from "../../api/client";
-import { qk, useInfiniteSearch, useProjects, useProviders, useRefreshProject, useSearch } from "../../api/queries";
+import {
+  qk,
+  useDesktopSettings,
+  useInfiniteSearch,
+  useProjects,
+  useProviders,
+  useRefreshProject,
+  useSearch,
+} from "../../api/queries";
 import { anchorLabel, cpCode, errorText, itemLocation } from "../../lib/format";
 import { FORM_META, ROLE_META, ROLES, shapeOf, uidOf } from "../../lib/meta";
 import { useStore } from "../../store";
-import type { AssetRole, ProjectType } from "../../types/generated";
+import type { AssetRole, DesktopSettingsPatch, ProjectType } from "../../types/generated";
 import { useBoard } from "../board";
 import { AssetThumb, Modal, Seg, copyText } from "../common";
 import { entryKey } from "../shell/StageHeader";
@@ -529,6 +541,7 @@ function SpotlightBody() {
         run: () => s.openProject(p.manifest.project_id),
       })),
       { label: "索引本地项目目录", icon: FolderOpen, meta: "项目", run: () => s.openModal("index") },
+      { label: "打开系统设置（开机自启 / 桌面快捷方式）", icon: Settings, meta: "设置", run: () => s.openModal("settings") },
       { label: "管理 API 密钥", icon: KeyRound, meta: "设置", run: () => s.openModal("keys") },
       {
         label: "检查 GitHub Release 版本更新",
@@ -605,6 +618,239 @@ function SpotlightBody() {
   );
 }
 
+function SwitchRow({
+  icon: Icon,
+  title,
+  desc,
+  checked,
+  disabled,
+  onToggle,
+}: {
+  icon: LucideIcon;
+  title: string;
+  desc: string;
+  checked: boolean;
+  disabled: boolean;
+  onToggle: () => void;
+}) {
+  return (
+    <div
+      style={{
+        padding: "10px 12px",
+        borderRadius: 8,
+        background: "var(--well)",
+        border: "1px solid var(--line)",
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 12,
+      }}
+    >
+      <div style={{ display: "flex", alignItems: "flex-start", gap: 10, minWidth: 0 }}>
+        <Icon className="lu" style={{ color: "var(--ink-2)", marginTop: 2, flexShrink: 0 }} />
+        <div style={{ minWidth: 0 }}>
+          <div style={{ fontSize: 12.5, fontWeight: 560, color: "var(--ink-1)" }}>{title}</div>
+          <div style={{ fontSize: 11, color: "var(--ink-3)", marginTop: 2, lineHeight: 1.45 }}>{desc}</div>
+        </div>
+      </div>
+      <button
+        type="button"
+        role="switch"
+        aria-checked={checked}
+        disabled={disabled}
+        onClick={onToggle}
+        style={{
+          width: 36,
+          height: 20,
+          padding: 2,
+          borderRadius: 10,
+          border: "1px solid",
+          borderColor: checked ? "var(--brand)" : "var(--line-2)",
+          background: checked ? "var(--brand)" : "var(--card)",
+          display: "inline-flex",
+          alignItems: "center",
+          justifyContent: checked ? "flex-end" : "flex-start",
+          cursor: disabled ? "default" : "pointer",
+          opacity: disabled ? 0.55 : 1,
+          flexShrink: 0,
+          transition: "background 0.14s ease, border-color 0.14s ease",
+        }}
+      >
+        <span
+          style={{
+            width: 14,
+            height: 14,
+            borderRadius: 7,
+            background: checked ? "#FFFFFF" : "var(--ink-3)",
+          }}
+        />
+      </button>
+    </div>
+  );
+}
+
+function PathInfoRow({ label, value }: { label: string; value: string }) {
+  return (
+    <div
+      style={{
+        display: "flex",
+        alignItems: "center",
+        justifyContent: "space-between",
+        gap: 8,
+        padding: "6px 10px",
+        borderRadius: 6,
+        background: "var(--well)",
+        fontSize: 11,
+      }}
+    >
+      <span style={{ color: "var(--ink-3)", flexShrink: 0 }}>{label}</span>
+      <div style={{ display: "flex", alignItems: "center", gap: 6, minWidth: 0 }}>
+        <span
+          className="mono"
+          title={value}
+          style={{
+            color: "var(--ink-2)",
+            overflow: "hidden",
+            textOverflow: "ellipsis",
+            whiteSpace: "nowrap",
+          }}
+        >
+          {value}
+        </span>
+        <button
+          type="button"
+          className="icon-btn"
+          style={{ width: 22, height: 22, borderRadius: 5, flexShrink: 0 }}
+          title="复制路径"
+          onClick={() => void copyText(value, `已复制${label}`)}
+        >
+          <Copy className="lu lu-sm" />
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/** 系统设置：管理桌面/开始菜单无黑框快捷方式、开机后台常驻与版本检查开关。 */
+function SettingsBody() {
+  const open = useStore((s) => s.modal === "settings");
+  const toast = useStore((s) => s.toast);
+  const client = useQueryClient();
+  const query = useDesktopSettings(open);
+  const [busyKey, setBusyKey] = useState<keyof DesktopSettingsPatch | null>(null);
+  const data = query.data;
+
+  async function toggle(key: keyof DesktopSettingsPatch, next: boolean, onMsg: string, offMsg: string) {
+    if (busyKey) return;
+    setBusyKey(key);
+    try {
+      const updated = await api.updateDesktopSettings({ [key]: next });
+      client.setQueryData(qk.desktopSettings, updated);
+      if (key === "check_updates") {
+        void client.invalidateQueries({ queryKey: qk.update });
+      }
+      toast(next ? onMsg : offMsg);
+    } catch (error) {
+      toast(`设置失败：${errorText(error)}`);
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  return (
+    <>
+      <DialogTop icon={Settings} title="系统设置" sub="配置桌面快捷方式、开机后台常驻与自动检查更新（无需管理员权限）" />
+      {!data ? (
+        <div style={{ padding: "24px 0", textAlign: "center", fontSize: 12, color: "var(--ink-3)" }}>
+          {query.isError ? `读取系统设置失败：${errorText(query.error)}` : "正在读取本机配置…"}
+        </div>
+      ) : (
+        <div style={{ display: "flex", flexDirection: "column", gap: 12 }}>
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={fieldLabel}>启动入口与后台服务</div>
+            <SwitchRow
+              icon={Power}
+              title="开机后台静默自启"
+              desc="登录系统时自动在后台无黑框运行 zornu serve，随时秒开且实时接收 Agent 交片推送"
+              checked={data.autostart}
+              disabled={busyKey !== null}
+              onToggle={() =>
+                void toggle("autostart", !data.autostart, "已开启开机后台静默自启", "已关闭开机后台静默自启")
+              }
+            />
+            <SwitchRow
+              icon={Monitor}
+              title="桌面快捷方式"
+              desc="在桌面生成带专属图标的「ZORNU 工作台」，双击自动探活拉起服务并打开界面"
+              checked={data.desktop_shortcut}
+              disabled={busyKey !== null}
+              onToggle={() =>
+                void toggle(
+                  "desktop_shortcut",
+                  !data.desktop_shortcut,
+                  "已在桌面创建「ZORNU 工作台」快捷方式",
+                  "已移除桌面快捷方式",
+                )
+              }
+            />
+            <SwitchRow
+              icon={LayoutGrid}
+              title="开始菜单 / 启动台入口"
+              desc="加入系统开始菜单，按 Win 键或系统搜索输入 ZORNU 即可直接启动"
+              checked={data.start_menu_shortcut}
+              disabled={busyKey !== null}
+              onToggle={() =>
+                void toggle(
+                  "start_menu_shortcut",
+                  !data.start_menu_shortcut,
+                  "已加入开始菜单「ZORNU 工作台」",
+                  "已从开始菜单移除入口",
+                )
+              }
+            />
+            <SwitchRow
+              icon={AppWindow}
+              title="独立应用窗口模式"
+              desc="通过快捷方式打开时优先使用 Edge / Chrome 独立桌面窗口（隐藏浏览器地址栏与标签栏）"
+              checked={data.app_window}
+              disabled={busyKey !== null}
+              onToggle={() =>
+                void toggle(
+                  "app_window",
+                  !data.app_window,
+                  "快捷方式已切换为独立应用窗口模式",
+                  "快捷方式已切换为默认浏览器标签页打开",
+                )
+              }
+            />
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+            <div style={fieldLabel}>版本更新</div>
+            <SwitchRow
+              icon={ArrowUpFromLine}
+              title="打开工作台时自动检查新版本"
+              desc="每 12 小时静默检查一次 GitHub Releases；关闭后仍可在左下角手动点击「检查更新」"
+              checked={data.check_updates}
+              disabled={busyKey !== null}
+              onToggle={() =>
+                void toggle("check_updates", !data.check_updates, "已开启自动检查版本更新", "已关闭自动检查版本更新")
+              }
+            />
+          </div>
+
+          <div style={{ display: "flex", flexDirection: "column", gap: 5 }}>
+            <div style={fieldLabel}>本机运行路径</div>
+            <PathInfoRow label="资产母库" value={data.data_home} />
+            <PathInfoRow label="程序位置" value={data.binary_path} />
+            <PathInfoRow label="工作台地址" value={data.workbench_url} />
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export function Modals() {
   return (
     <>
@@ -613,6 +859,9 @@ export function Modals() {
       </Modal>
       <Modal name="keys">
         <KeysBody />
+      </Modal>
+      <Modal name="settings" width={520}>
+        <SettingsBody />
       </Modal>
       <Modal name="feedback" width={580}>
         <FeedbackBody />

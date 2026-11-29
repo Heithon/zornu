@@ -77,6 +77,8 @@ fn sync_contracts(check: bool) -> Result<()> {
     bindings.visit::<zornu_types::OnboardProbeReport>();
     bindings.visit::<zornu_types::OnboardReorientRequest>();
     bindings.visit::<zornu_types::OnboardCommitRequest>();
+    bindings.visit::<zornu_types::DesktopSettings>();
+    bindings.visit::<zornu_types::DesktopSettingsPatch>();
     let declarations = bindings.0.into_values().collect::<Vec<_>>().join("\n\n");
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
     let artifacts = [

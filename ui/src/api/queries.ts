@@ -18,6 +18,7 @@ export const qk = {
   health: ["health"] as const,
   update: ["update"] as const,
   providers: ["providers"] as const,
+  desktopSettings: ["desktopSettings"] as const,
 };
 
 export const useSearch = (q: SearchRequest) =>
@@ -65,6 +66,9 @@ export const useHealth = () => useQuery({ queryKey: qk.health, queryFn: api.heal
 export const useUpdate = () => useQuery({ queryKey: qk.update, queryFn: api.update, staleTime: 600_000 });
 
 export const useProviders = () => useQuery({ queryKey: qk.providers, queryFn: api.providers });
+
+export const useDesktopSettings = (enabled = true) =>
+  useQuery({ queryKey: qk.desktopSettings, queryFn: api.desktopSettings, enabled });
 
 /** 项目相关写操作后统一刷新快照、批注与资产使用计数。 */
 export function useRefreshProject() {

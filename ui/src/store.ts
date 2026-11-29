@@ -5,7 +5,7 @@ import type { FeedbackAnchor, MatchMode, ProjectEntry } from "./types/generated"
 
 export type View = "assets" | "project";
 export type AnnTool = "browse" | "pin" | "rect" | "arrow" | "pen" | "eyedropper" | "ruler" | "pin3d";
-export type ModalName = "import" | "keys" | "feedback" | "picker" | "spotlight" | "index";
+export type ModalName = "import" | "keys" | "feedback" | "picker" | "spotlight" | "index" | "settings";
 export type VpMode = "model" | "image" | "axis" | "3d" | "rig" | "quad";
 
 /** 尚未提交的批注草稿；提交后由后端分配序号并落盘双图。 */

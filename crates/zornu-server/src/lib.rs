@@ -2,6 +2,7 @@
 #[cfg(test)]
 mod credential_tests;
 mod credentials;
+mod desktop;
 mod discovery;
 mod error;
 mod events;

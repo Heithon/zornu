@@ -3491,6 +3491,7 @@ dependencies = [
  "serde_json",
  "tempfile",
  "tokio",
+ "toml",
  "zeroize",
  "zornu-core",
  "zornu-types",

@@ -12,9 +12,9 @@ use axum::{
 use serde_json::Value;
 use zornu_core::db;
 use zornu_types::{
-    AssetUid, CheckpointId, CheckpointRequest, FeedbackAnchor, FeedbackQuery, InspectRequest,
-    LaunchEntryRequest, ProjectIndexRequest, RegisterRequest, SafeRelPath, SearchRequest,
-    StageAssetRequest, TagsRequest, ToolCall,
+    AssetUid, CheckpointId, CheckpointRequest, DesktopSettingsPatch, FeedbackAnchor, FeedbackQuery,
+    InspectRequest, LaunchEntryRequest, ProjectIndexRequest, RegisterRequest, SafeRelPath,
+    SearchRequest, StageAssetRequest, TagsRequest, ToolCall,
 };
 
 use crate::{
@@ -30,6 +30,10 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/projects/{id}/entries/{entry_id}/stop", post(stop))
         .route("/api/update/check", post(check_update))
         .route("/api/update/apply", post(apply_update))
+        .route(
+            "/api/settings/desktop",
+            get(desktop_settings).post(update_desktop_settings),
+        )
         .route(
             "/api/assets/import-upload",
             post(import_archive_upload).layer(DefaultBodyLimit::max(256 * 1024 * 1024)),
@@ -550,4 +554,35 @@ async fn apply_update(State(state): State<AppState>) -> HttpResult<impl IntoResp
             .await
             .map_err(anyhow::Error::from)?,
     ))
+}
+
+async fn desktop_settings(State(state): State<AppState>) -> HttpResult<impl IntoResponse> {
+    let port = state
+        .inner
+        .address
+        .get()
+        .map_or(4260, std::net::SocketAddr::port);
+    let home = state.home().to_owned();
+    let settings =
+        tokio::task::spawn_blocking(move || crate::desktop::status(&home, port, None, None))
+            .await
+            .map_err(anyhow::Error::from)??;
+    Ok(Json(settings))
+}
+
+async fn update_desktop_settings(
+    State(state): State<AppState>,
+    Json(patch): Json<DesktopSettingsPatch>,
+) -> HttpResult<impl IntoResponse> {
+    let port = state
+        .inner
+        .address
+        .get()
+        .map_or(4260, std::net::SocketAddr::port);
+    let home = state.home().to_owned();
+    let settings =
+        tokio::task::spawn_blocking(move || crate::desktop::apply(&home, port, &patch, None, None))
+            .await
+            .map_err(anyhow::Error::from)??;
+    Ok(Json(settings))
 }

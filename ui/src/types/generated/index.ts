@@ -124,6 +124,42 @@ export type DeliverableItem = { "kind": "video", id: string, title: string, path
 
 export type DependencyLock = { assets?: Array<AssetUid>, runtimes?: Array<string>, };
 
+export type DesktopSettings = {
+/**
+ * 登录系统时在后台静默启动 `zornu serve`。
+ */
+autostart: boolean,
+/**
+ * 桌面是否已创建「ZORNU 工作台」快捷方式。
+ */
+desktop_shortcut: boolean,
+/**
+ * 开始菜单 / 启动台是否已创建「ZORNU 工作台」入口。
+ */
+start_menu_shortcut: boolean,
+/**
+ * 点击快捷方式时是否优先以无地址栏的独立应用窗口打开。
+ */
+app_window: boolean,
+/**
+ * 打开工作台时是否自动检查版本更新。
+ */
+check_updates: boolean,
+/**
+ * 当前运行的可执行文件绝对路径。
+ */
+binary_path: string,
+/**
+ * 当前中央资产母库目录（`ZORNU_HOME`）。
+ */
+data_home: string,
+/**
+ * 当前工作台本机访问地址。
+ */
+workbench_url: string, };
+
+export type DesktopSettingsPatch = { autostart?: boolean | null, desktop_shortcut?: boolean | null, start_menu_shortcut?: boolean | null, app_window?: boolean | null, check_updates?: boolean | null, };
+
 export type DirectoryStatus = "online" | "missing";
 
 export type DriftStatus = "clean" | "modified" | "missing";

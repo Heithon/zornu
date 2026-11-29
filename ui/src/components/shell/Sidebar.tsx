@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Film, Gamepad2, KeyRound, LayoutGrid, Moon, Plus, RefreshCw, Shapes, Sun } from "lucide-react";
+import { Clapperboard, Film, Gamepad2, KeyRound, LayoutGrid, Moon, Plus, RefreshCw, Settings, Shapes, Sun } from "lucide-react";
 import { api } from "../../api/client";
 import { qk, useHealth, useProjects, useProviders, useStats, useUpdate } from "../../api/queries";
 import { errorText } from "../../lib/format";
@@ -173,6 +173,10 @@ export function Sidebar() {
           <KeyRound className="lu" />
           <span className="hide-narrow">API 密钥</span>
           {keyMissing && <span className="dot warn" style={{ marginLeft: "auto" }} />}
+        </button>
+        <button type="button" className="nav-item" onClick={() => openModal("settings")}>
+          <Settings className="lu" />
+          <span className="hide-narrow">系统设置</span>
         </button>
         <div className="agent-status-card" title={connected ? "MCP: zornu mcp (stdio) 或 /mcp (HTTP)" : "等待本机服务"}>
           <div style={{ display: "flex", alignItems: "center", gap: 7, fontWeight: 550 }}>
