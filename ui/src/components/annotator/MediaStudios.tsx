@@ -167,7 +167,7 @@ export function LinkStudio({ project, cp, item, anns }: StudioProps) {
   return (
     <>
       <StudioHeader cp={cp} item={item} tools={tools} />
-      <div style={{ position: "relative" }}>
+      <div className="studio-link-body">
         {safeUrl && (
           <div
             style={

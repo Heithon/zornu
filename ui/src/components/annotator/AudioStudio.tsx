@@ -20,6 +20,7 @@ export default function AudioStudio({ project, cp, item, anns }: StudioProps) {
   const [ready, setReady] = useState(false);
   const [failed, setFailed] = useState<string | null>(null);
   const theme = useStore((s) => s.theme);
+  const studioFullscreen = useStore((s) => s.studioFullscreen);
   const seek = useStore((s) => s.seek);
   const addDraft = useStore((s) => s.addDraft);
   const url = item.kind === "audio" ? projectFileUrl(project.manifest.project_id, item.path) : "";
@@ -70,7 +71,7 @@ export default function AudioStudio({ project, cp, item, anns }: StudioProps) {
       surfer.current = null;
       ws.destroy();
     };
-  }, [url, theme]);
+  }, [url, theme, studioFullscreen]);
 
   useEffect(() => {
     const plugin = regions.current;

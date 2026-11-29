@@ -12,7 +12,7 @@ description: >-
 
 1. **物理复制、项目自治**：通过 `zornu_asset_checkout` 复制到项目目录内的资产（`material` / `template` / `skill` / `generator` / `controller` / `tool`）属于当前项目的独立可写副本，可按工程需要自由裁剪与改装，不会污染全局资产库。目标 `dest_rel_path` 应选 `assets/`、`scripts/`、`skills/`、`docs/` 等工程普通子目录（项目根的 `.zornu`、`zornu.json` 及任意层级的 `.git` 受系统保护不可覆盖）；若某副本的 `drift_status == "modified"`，未经用户明确同意严禁传入 `force: true` 覆盖本地改动。
 2. **连接器密钥隔离调用**：凡 `form == "connector"` 的云端生成资产，统一通过 `zornu_connector_call`（`action: "call"`）由 ZORNU 后端在隔离进程中注入系统密钥并将结果直接落盘到项目相对路径，严禁索要密钥明文或自行拼装硬编码请求脚本。
-3. **显式启动入口绝不自启**：向 `zornu.json` 登记的 `entries`（尤其是 `kind: "command"` 的本地开发服或预览脚本）必须明文可读，仅供创作者在工作台人工点击启动；普通文档或静态说明使用 `kind: "file"`，可执行脚本与服务一律声明为 `kind: "command"`。
+3. **顶层 `entries` 严控数量、绝不自启**：向 `zornu.json` 登记的 `entries` **仅限整个项目全局长期复用的 1～2 个总工程入口或本地预览服务**（如 `kind: "file"` 指向主 `.blend` / DCC 工程文件，或 `kind: "command"` 声明明文可读的本地试玩服启动命令，仅供创作者在工作台人工点击启动）。**严禁将阶段说明文档、分层/绑定笔记、参数表或单轮交付物塞入 `entries`**（文字说明直接写入阶段 `summary` 或存放在项目 `docs/` 目录内，常规阶段交片省略 `entries`）。
 4. **阶段成果必上看板**：每完成一个可审阅片段、镜头效果或可玩机制，必须导出可视化/可试听交付物并调用 `zornu_project_push` 刷新看板，不得仅在对话框口头描述修改结果。
 
 ---
@@ -130,19 +130,13 @@ description: >-
       "title": "街口站位场景 GLB",
       "path": "exports/shot02_stage.glb"
     }
-  ],
-  "entries": [
-    {
-      "kind": "file",
-      "id": "shot-notes",
-      "label": "分镜参数表",
-      "target": "docs/shot02_params.md"
-    }
   ]
 }
 ```
 
 > **稳定 ID 原则**：同一交付物在相邻阶段的演进中保持语义清晰的 `id`（如 `shot02-preview`、`kf-drift-splash`），便于准确映射批注中的 `item_id`。
+>
+> **严禁往 `entries` 堆叠文档**：常规阶段推送请直接省略 `entries` 字段；仅在首次登记项目唯一主工程或 Web/引擎试玩服务命令时传入 1～2 个全局入口，切勿把各阶段或各模型的 Markdown 说明文档追加进 `entries`。
 
 ---
 

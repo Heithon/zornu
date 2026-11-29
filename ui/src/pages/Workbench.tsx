@@ -41,7 +41,11 @@ export function Workbench() {
       if (e.key === "Escape") {
         s.setFilterPop(null);
         s.setPicker(null);
-        s.closeModal();
+        if (s.modal) {
+          s.closeModal();
+        } else if (s.studioFullscreen) {
+          s.setStudioFullscreen(false);
+        }
       }
       if (e.key === "/" && !typing) {
         e.preventDefault();

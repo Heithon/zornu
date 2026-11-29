@@ -1,4 +1,4 @@
-import { ArrowDownToLine, ArrowUpToLine, LayoutGrid, Plus, Send, Star, X } from "lucide-react";
+import { ArrowDownToLine, ArrowUpToLine, ExternalLink, FolderOpen, LayoutGrid, Maximize2, Plus, Send, Star, X } from "lucide-react";
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
 import { api, projectFileUrl } from "../../api/client";
 import { useManifest, useRefreshProject } from "../../api/queries";
@@ -12,6 +12,7 @@ import { ImageStudio, VideoStudio } from "../annotator/Stage2D";
 import { Mascot } from "../brand";
 import { AssetThumb, PreviewCanvas, Seg, copyText } from "../common";
 import { useBoard, type AnnView } from "../board";
+import { revealProjectTarget } from "../shell/StageHeader";
 
 const AudioStudio = lazy(() => import("../annotator/AudioStudio"));
 
@@ -41,7 +42,8 @@ function TileThumb({ project, item }: { project: ProjectSnapshot; item: Delivera
 
 export function ProjectBoard() {
   const board = useBoard();
-  const selectItem = useStore((s) => s.selectItem);
+  const studioFullscreen = useStore((s) => s.studioFullscreen);
+  const { selectItem, setStudioFullscreen } = useStore.getState();
   const refresh = useRefreshProject();
   const marked = useRef<string | null>(null);
   const projectId = board?.project.manifest.project_id;
@@ -99,6 +101,7 @@ export function ProjectBoard() {
           {cp.items.map((it) => {
             const km = ITEM_KIND_META[it.kind];
             const own = anns.filter((a) => a.itemId === it.id && a.status !== "resolved");
+            const loc = itemLocation(it);
             return (
               <article key={it.id} className={`cp-tile ${it.id === item.id ? "selected" : ""}`} onClick={() => selectItem(it.id)}>
                 <div className="cp-tile-thumb">
@@ -108,12 +111,45 @@ export function ProjectBoard() {
                     <span>{km.label}</span>
                   </span>
                   {own.length > 0 && <span className="cp-tile-ann-badge mono">#{own.map((a) => a.seq).join(",#")}</span>}
+                  <button
+                    type="button"
+                    className="cp-tile-expand"
+                    title="全屏展开预览与批注"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      selectItem(it.id);
+                      setStudioFullscreen(true);
+                    }}
+                  >
+                    <Maximize2 className="lu-xs" />
+                  </button>
                 </div>
                 <div className="cp-tile-meta">
-                  <div className="cp-tile-title">{it.title}</div>
+                  <div className="cp-tile-title-row">
+                    <div className="cp-tile-title" title={it.title}>
+                      {it.title}
+                    </div>
+                    <button
+                      type="button"
+                      className="tile-open-btn"
+                      title={it.kind === "link" ? `在新标签页打开：${it.url}` : `在资源管理器定位：${it.path}`}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (it.kind === "link") {
+                          window.open(it.url, "_blank", "noopener,noreferrer");
+                        } else {
+                          void revealProjectTarget(project.manifest.project_id, it.title, it.path);
+                        }
+                      }}
+                    >
+                      {it.kind === "link" ? <ExternalLink className="lu-xs" /> : <FolderOpen className="lu-xs" />}
+                    </button>
+                  </div>
                   <div className="cp-tile-sub mono">
-                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>{itemLocation(it)}</span>
-                    <span>{itemSpec(it)}</span>
+                    <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={loc}>
+                      {loc}
+                    </span>
+                    <span style={{ flexShrink: 0 }}>{itemSpec(it)}</span>
                   </div>
                 </div>
               </article>
@@ -121,7 +157,7 @@ export function ProjectBoard() {
           })}
         </div>
       </div>
-      <div className="studio-card">
+      <div className={`studio-card ${studioFullscreen ? "is-fullscreen" : ""}`}>
         <Suspense fallback={<div className="studio-stage" />}>
           <Studio key={`${cp.id}/${item.id}`} project={project} cp={cp} item={item} anns={anns} />
         </Suspense>

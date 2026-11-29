@@ -29,6 +29,7 @@ pub(crate) fn router() -> Router<AppState> {
     let controls = Router::new()
         .route("/api/projects/{id}/entries/{entry_id}/launch", post(launch))
         .route("/api/projects/{id}/entries/{entry_id}/stop", post(stop))
+        .route("/api/projects/{id}/reveal", post(reveal_project_path))
         .route("/api/update/check", post(check_update))
         .route("/api/update/apply", post(apply_update))
         .route(
@@ -565,6 +566,23 @@ async fn reveal_system_path(
         tokio::task::spawn_blocking(move || asset_ops::reveal_system_target(&home, req.target))
             .await
             .map_err(anyhow::Error::from)??;
+    Ok(Json(receipt))
+}
+
+async fn reveal_project_path(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(req): Json<RevealAssetRequest>,
+) -> HttpResult<impl IntoResponse> {
+    let project = state.with_store(move |s| s.project_by_id(&id)).await?;
+    let receipt = tokio::task::spawn_blocking(move || {
+        asset_ops::reveal_in_file_manager(
+            FsPath::new(&project.workspace_dir),
+            req.rel_path.as_ref(),
+        )
+    })
+    .await
+    .map_err(anyhow::Error::from)??;
     Ok(Json(receipt))
 }
 

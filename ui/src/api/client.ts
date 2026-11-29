@@ -138,6 +138,8 @@ export const api = {
     request<undefined>(`/api/onboarding/${seg(session)}`, { method: "DELETE", headers: { "x-zornu-ui": "1" } }),
   projects: () => request<ProjectSnapshot[]>("/api/projects"),
   project: (id: string) => request<ProjectSnapshot>(`/api/projects/${seg(id)}`),
+  revealProjectPath: (id: string, rel_path?: SafeRelPath | null) =>
+    request<RevealReceipt>(`/api/projects/${seg(id)}/reveal`, uiJson(rel_path ? { rel_path } : {})),
   indexProject: (q: ProjectIndexRequest) => request<ProjectSnapshot>("/api/projects", json(q)),
   stage: (id: string, q: StageAssetRequest) => request<undefined>(`/api/projects/${seg(id)}/assets`, json(q)),
   unstage: (id: string, uid: string) =>

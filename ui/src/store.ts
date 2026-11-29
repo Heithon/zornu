@@ -71,6 +71,7 @@ interface Store {
   coverRev: number;
   inspTab: "spec" | "guide";
   vpMode: VpMode | null;
+  studioFullscreen: boolean;
   modal: ModalName | null;
   droppedFiles: UploadEntry[];
   confirm: CommandConfirm | null;
@@ -109,6 +110,7 @@ interface Store {
   bumpCoverRev: () => void;
   setInspTab: (tab: "spec" | "guide") => void;
   setVpMode: (mode: VpMode) => void;
+  setStudioFullscreen: (full: boolean) => void;
 
   openModal: (modal: ModalName) => void;
   openImportWithFiles: (files: UploadEntry[]) => void;
@@ -151,6 +153,7 @@ export const useStore = create<Store>()((set, get) => ({
   coverRev: 0,
   inspTab: "guide",
   vpMode: null,
+  studioFullscreen: false,
   modal: null,
   droppedFiles: [],
   confirm: null,
@@ -165,7 +168,7 @@ export const useStore = create<Store>()((set, get) => ({
     localStorage.setItem("zornu-theme", theme);
     set({ theme });
   },
-  openAssets: () => set({ view: "assets", picker: null, filterPop: null }),
+  openAssets: () => set({ view: "assets", picker: null, filterPop: null, studioFullscreen: false }),
   openProject: (id, cpId = null, tab) =>
     set((s) => ({
       view: "project",
@@ -176,6 +179,7 @@ export const useStore = create<Store>()((set, get) => ({
       selected: null,
       picker: null,
       filterPop: null,
+      studioFullscreen: false,
       rightTab: tab ?? s.rightTab,
     })),
   selectCheckpoint: (cpId) => set({ cpId, itemId: null, tool: "browse", selected: null }),
@@ -253,6 +257,7 @@ export const useStore = create<Store>()((set, get) => ({
   bumpCoverRev: () => set((s) => ({ coverRev: s.coverRev + 1 })),
   setInspTab: (inspTab) => set({ inspTab }),
   setVpMode: (vpMode) => set({ vpMode }),
+  setStudioFullscreen: (studioFullscreen) => set({ studioFullscreen }),
 
   openModal: (modal) => set({ modal, picker: null, filterPop: null }),
   openImportWithFiles: (droppedFiles) => set({ modal: "import", droppedFiles, picker: null, filterPop: null }),

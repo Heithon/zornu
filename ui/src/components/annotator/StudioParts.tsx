@@ -1,4 +1,4 @@
-import { Play, Send, X } from "lucide-react";
+import { ExternalLink, FolderOpen, Maximize2, Minimize2, Play, Send, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import { useRefreshProject } from "../../api/queries";
 import { anchorLabel, errorText, itemLocation } from "../../lib/format";
@@ -6,6 +6,7 @@ import { ITEM_KIND_META } from "../../lib/meta";
 import { useStore } from "../../store";
 import type { Checkpoint, DeliverableItem, ProjectSnapshot } from "../../types/generated";
 import { submitDraft, type AnnView } from "../board";
+import { revealProjectTarget } from "../shell/StageHeader";
 
 export interface StudioProps {
   project: ProjectSnapshot;
@@ -15,25 +16,68 @@ export interface StudioProps {
 }
 
 export function StudioHeader({ cp, item, tools }: { cp: Checkpoint; item: DeliverableItem; tools?: ReactNode }) {
-  const selectItem = useStore((s) => s.selectItem);
+  const projectId = useStore((s) => s.projectId);
+  const studioFullscreen = useStore((s) => s.studioFullscreen);
+  const { selectItem, setStudioFullscreen } = useStore.getState();
   const km = ITEM_KIND_META[item.kind];
   const primary = cp.items.find((i) => i.kind === "video");
+
+  const openCurrentItem = () => {
+    if (item.kind === "link") {
+      window.open(item.url, "_blank", "noopener,noreferrer");
+    } else if (projectId) {
+      void revealProjectTarget(projectId, item.title, item.path);
+    }
+  };
+
   return (
     <div className="studio-hdr">
       <div className="studio-hdr-left">
-        <span className="pill neutral">
+        <span className="pill neutral" style={{ flexShrink: 0 }}>
           <km.icon className="lu lu-sm" />
           <span>{km.label}</span>
         </span>
-        <span className="studio-item-title">{item.title}</span>
-        <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
+        <span className="studio-item-title" title={item.title}>
+          {item.title}
+        </span>
+        <span className="mono studio-item-loc" title={itemLocation(item)}>
           {itemLocation(item)}
         </span>
-        {primary && primary.id !== item.id && (
+        <button
+          type="button"
+          className="pencil-btn with-label"
+          title={item.kind === "link" ? `在新标签页打开：${item.url}` : `在本地资源管理器定位：${item.path}`}
+          onClick={openCurrentItem}
+        >
+          {item.kind === "link" ? <ExternalLink className="lu-xs" /> : <FolderOpen className="lu-xs" />}
+          <span>{item.kind === "link" ? "打开链接" : "打开位置"}</span>
+        </button>
+        {studioFullscreen && cp.items.length > 1 && (
+          <div className="studio-fs-switcher">
+            {cp.items.map((it) => {
+              const Icon = ITEM_KIND_META[it.kind].icon;
+              return (
+                <button
+                  key={it.id}
+                  type="button"
+                  className={`asset-mini-btn ${it.id === item.id ? "on" : ""}`}
+                  onClick={() => selectItem(it.id)}
+                  title={it.title}
+                >
+                  <Icon className="lu-xs" />
+                  <span style={{ maxWidth: 110, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {it.title}
+                  </span>
+                </button>
+              );
+            })}
+          </div>
+        )}
+        {!studioFullscreen && primary && primary.id !== item.id && (
           <button
             type="button"
             className="btn btn-soft btn-sm"
-            style={{ height: 23, padding: "0 8px", fontSize: 11 }}
+            style={{ height: 23, padding: "0 8px", fontSize: 11, flexShrink: 0 }}
             onClick={() => selectItem(primary.id)}
           >
             <Play className="lu lu-sm" />
@@ -41,7 +85,19 @@ export function StudioHeader({ cp, item, tools }: { cp: Checkpoint; item: Delive
           </button>
         )}
       </div>
-      {tools}
+      <div className="studio-hdr-right">
+        {tools}
+        <button
+          type="button"
+          className={`btn ${studioFullscreen ? "btn-card" : "btn-soft"} btn-sm`}
+          style={{ height: 26, padding: "0 9px" }}
+          title={studioFullscreen ? "退出全屏预览 (Esc)" : "展开全屏预览与精准批注"}
+          onClick={() => setStudioFullscreen(!studioFullscreen)}
+        >
+          {studioFullscreen ? <Minimize2 className="lu lu-sm" /> : <Maximize2 className="lu lu-sm" />}
+          <span>{studioFullscreen ? "退出全屏" : "全屏"}</span>
+        </button>
+      </div>
     </div>
   );
 }

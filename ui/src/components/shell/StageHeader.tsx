@@ -1,10 +1,26 @@
-import { ExternalLink, Play, Plus, Search, Send, Square } from "lucide-react";
+import { ChevronDown, ExternalLink, FolderOpen, Play, Plus, Search, Send, Square } from "lucide-react";
+import { useEffect, useState } from "react";
 import { ApiError, api } from "../../api/client";
 import { useFeedback, useProject, useRefreshProject, useStats } from "../../api/queries";
 import { cpCode, errorText } from "../../lib/format";
 import { ROLE_META, toFilters, type Cond } from "../../lib/meta";
 import { useStore } from "../../store";
 import type { AssetRole, ProjectEntry, ProjectSnapshot, SearchRequest } from "../../types/generated";
+import { copyText } from "../common";
+
+export async function revealProjectTarget(projectId: string, label: string, relPath?: string | null) {
+  const { toast } = useStore.getState();
+  try {
+    const res = await api.revealProjectPath(projectId, relPath ?? null);
+    if (res.opened) {
+      toast(relPath ? `已在资源管理器定位 ${relPath}` : `已在本地资源管理器打开${label}`);
+    } else {
+      await copyText(res.path, `当前服务由 AI 隔离终端启动，无法直接弹窗；已自动复制${label}路径`);
+    }
+  } catch (error) {
+    toast(`打开失败：${errorText(error)}`);
+  }
+}
 
 export function searchBase(query: string, filters: readonly Cond[], matchMode: "all" | "any"): Omit<SearchRequest, "limit" | "offset"> {
   return {
@@ -115,6 +131,26 @@ function ProjectHeader() {
   const project = useProject(projectId).data;
   const notes = useFeedback(projectId).data ?? [];
   const { running, trigger } = useEntryAction();
+  const [menuOpen, setMenuOpen] = useState(false);
+
+  useEffect(() => {
+    setMenuOpen(false);
+  }, [projectId]);
+
+  useEffect(() => {
+    if (!menuOpen) return;
+    const onDocClick = () => setMenuOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setMenuOpen(false);
+    };
+    window.addEventListener("click", onDocClick);
+    window.addEventListener("keydown", onKey);
+    return () => {
+      window.removeEventListener("click", onDocClick);
+      window.removeEventListener("keydown", onKey);
+    };
+  }, [menuOpen]);
+
   if (!project) {
     return (
       <div className="header-left">
@@ -130,14 +166,25 @@ function ProjectHeader() {
   const openCount =
     notes.filter((n) => n.checkpoint_id === active?.id && n.status === "open").length +
     drafts.filter((d) => d.projectId === project.manifest.project_id && d.cpId === active?.id).length;
+  const entries = project.manifest.entries;
+  const runningCount = entries.filter((e) => running[entryKey(project.manifest.project_id, e.id)] === true).length;
+
   return (
     <>
       <div className="header-left">
-        <h1 className="view-title">{project.manifest.name}</h1>
-        <span className="view-count mono">{project.workspace_dir}/zornu.json</span>
-        {project.dir_status === "missing" && <span className="pill warn">目录离线</span>}
+        <h1 className="view-title" title={project.manifest.name}>
+          {project.manifest.name}
+        </h1>
+        <span className="view-count mono header-path-sub" title={`${project.workspace_dir}/zornu.json`}>
+          {project.workspace_dir}/zornu.json
+        </span>
+        {project.dir_status === "missing" && (
+          <span className="pill warn" style={{ flexShrink: 0 }}>
+            目录离线
+          </span>
+        )}
         {unreadCp && active && unreadCp.id !== active.id && (
-          <button type="button" className="live-push-banner" onClick={() => selectCheckpoint(null)}>
+          <button type="button" className="live-push-banner" style={{ flexShrink: 0 }} onClick={() => selectCheckpoint(null)}>
             <span className="dot pulse" style={{ background: "var(--brand)" }} />
             <span>Agent 已推送新节点 {cpCode(unreadCp, cps)} · 点击查看</span>
           </button>
@@ -153,26 +200,89 @@ function ProjectHeader() {
           <Plus className="lu lu-sm" />
           <span>添加资产</span>
         </button>
-        {project.manifest.entries.map((entry) => {
-          const isRunning = running[entryKey(project.manifest.project_id, entry.id)] === true;
-          const Icon = entry.kind === "file" ? ExternalLink : isRunning ? Square : Play;
-          const title =
-            entry.kind === "file"
-              ? `打开项目文件：${entry.target}`
-              : `运行命令：${entry.command}\n工作目录：${project.workspace_dir}${entry.url ? `\n预览地址：${entry.url}` : ""}`;
-          return (
+
+        {entries.length > 0 ? (
+          <div className="entries-dropdown-wrap" onClick={(e) => e.stopPropagation()}>
             <button
-              key={entry.id}
               type="button"
-              className={`btn ${entry.kind === "command" ? "btn-card" : "btn-soft"} btn-sm`}
-              title={title}
-              onClick={() => void trigger(project, entry)}
+              className={`btn ${runningCount > 0 ? "btn-card" : "btn-soft"} btn-sm`}
+              title="查看并打开项目的快捷入口与本地工程目录"
+              onClick={() => setMenuOpen((v) => !v)}
             >
-              <Icon className="lu lu-sm" />
-              <span>{isRunning ? `停止 · ${entry.label}` : entry.label}</span>
+              {runningCount > 0 ? (
+                <span className="dot pulse" style={{ background: "var(--ok)" }} />
+              ) : (
+                <FolderOpen className="lu lu-sm" />
+              )}
+              <span>
+                项目入口 ({entries.length}
+                {runningCount > 0 ? ` · ${runningCount}运行中` : ""})
+              </span>
+              <ChevronDown className="lu-xs" />
             </button>
-          );
-        })}
+
+            {menuOpen && (
+              <div className="entries-dropdown-menu" role="menu">
+                <button
+                  type="button"
+                  className="entries-menu-item"
+                  onClick={() => {
+                    setMenuOpen(false);
+                    void revealProjectTarget(project.manifest.project_id, "项目目录", null);
+                  }}
+                >
+                  <FolderOpen className="lu lu-sm" style={{ color: "var(--ink-2)", flexShrink: 0, marginTop: 2 }} />
+                  <div className="entries-menu-text">
+                    <div className="entries-menu-label">在资源管理器打开项目目录</div>
+                    <div className="entries-menu-sub mono">{project.workspace_dir}</div>
+                  </div>
+                </button>
+                <div className="entries-menu-sep" />
+                {entries.map((entry) => {
+                  const isRunning = running[entryKey(project.manifest.project_id, entry.id)] === true;
+                  const Icon = entry.kind === "file" ? ExternalLink : isRunning ? Square : Play;
+                  const sub = entry.kind === "file" ? entry.target : entry.command;
+                  return (
+                    <button
+                      key={entry.id}
+                      type="button"
+                      className={`entries-menu-item ${isRunning ? "running" : ""}`}
+                      onClick={() => {
+                        setMenuOpen(false);
+                        void trigger(project, entry);
+                      }}
+                    >
+                      <Icon
+                        className="lu lu-sm"
+                        style={{ color: isRunning ? "var(--brand)" : "var(--ink-2)", flexShrink: 0, marginTop: 2 }}
+                      />
+                      <div className="entries-menu-text">
+                        <div className="entries-menu-label">
+                          <span>{isRunning ? `停止 · ${entry.label}` : entry.label}</span>
+                          {isRunning && <span className="pill ok" style={{ height: 16, padding: "0 5px", fontSize: 9.5 }}>运行中</span>}
+                        </div>
+                        <div className="entries-menu-sub mono" title={sub}>
+                          {sub}
+                        </div>
+                      </div>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        ) : (
+          <button
+            type="button"
+            className="btn btn-soft btn-sm"
+            title={`在本地资源管理器打开项目根目录：${project.workspace_dir}`}
+            onClick={() => void revealProjectTarget(project.manifest.project_id, "项目目录", null)}
+          >
+            <FolderOpen className="lu lu-sm" />
+            <span>打开目录</span>
+          </button>
+        )}
+
         <button type="button" className="btn btn-primary btn-sm" onClick={() => openModal("feedback")}>
           <Send className="lu lu-sm" />
           <span>复制修改说明{openCount ? ` (${openCount})` : ""}</span>
