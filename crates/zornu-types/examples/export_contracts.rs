@@ -69,7 +69,10 @@ fn sync_contracts(check: bool) -> Result<()> {
     bindings.visit::<zornu_types::StageAssetRequest>();
     bindings.visit::<zornu_types::ArchiveImportRequest>();
     bindings.visit::<zornu_types::CheckpointRequest>();
+    bindings.visit::<zornu_types::CreateTimelineRequest>();
+    bindings.visit::<zornu_types::UpdateTimelineRequest>();
     bindings.visit::<zornu_types::FeedbackQuery>();
+    bindings.visit::<zornu_types::UpdateFeedbackStatusRequest>();
     bindings.visit::<zornu_types::CredentialPromptEvent>();
     bindings.visit::<zornu_types::LaunchEntryRequest>();
     bindings.visit::<zornu_types::AssetStats>();

@@ -57,14 +57,27 @@ export function drawShape(
       break;
     }
     case "pen": {
-      const [first, ...rest] = shape.points;
+      const strokes = [shape.points, ...(shape.strokes ?? [])];
+      const [first] = shape.points;
       if (first) {
         bx = first[0] * w;
         by = first[1] * h;
-        ctx.beginPath();
-        ctx.moveTo(bx, by);
-        for (const p of rest) ctx.lineTo(p[0] * w, p[1] * h);
-        ctx.stroke();
+      }
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      for (const pts of strokes) {
+        const [head, ...rest] = pts;
+        if (!head) continue;
+        if (rest.length === 0) {
+          ctx.beginPath();
+          ctx.arc(head[0] * w, head[1] * h, ctx.lineWidth * 0.65, 0, Math.PI * 2);
+          ctx.fill();
+        } else {
+          ctx.beginPath();
+          ctx.moveTo(head[0] * w, head[1] * h);
+          for (const p of rest) ctx.lineTo(p[0] * w, p[1] * h);
+          ctx.stroke();
+        }
       }
       break;
     }

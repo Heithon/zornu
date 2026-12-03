@@ -1,4 +1,4 @@
-import { Brackets, MapPin, MousePointer, MoveUpRight, Pause, PenTool, Pipette, Play, Ruler, Square, StepBack, StepForward, Undo2 } from "lucide-react";
+import { Brackets, Gauge, MapPin, Minus, MousePointer, MoveUpRight, Pause, PenTool, Pipette, Play, Plus, RotateCcw, Ruler, Square, StepBack, StepForward, Undo2 } from "lucide-react";
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type MouseEvent as ReactMouseEvent, type ReactNode } from "react";
 import { projectFileUrl } from "../../api/client";
 import { useMediaProbe } from "../../api/queries";
@@ -23,14 +23,14 @@ const TIPS: Partial<Record<AnnTool, string>> = {
   pin: "点击画面放置标号图钉并记录精确像素/归一化坐标",
   rect: "拖拽框选画面局部修改区域",
   arrow: "拖拽箭头指向目标细节",
-  pen: "自由画笔圈出需要调整的轮廓",
+  pen: "自由画笔涂鸦（提交前在同一帧/图片上的多笔自动归属同一条批注）",
   eyedropper: "点击画面吸取精确 HEX 色值与明度百分比",
   ruler: "拖拽测量两点像素距离与画幅占比",
 };
 
 export function Toolbar2D({ items }: { items: AnnView[] }) {
   const tool = useStore((s) => s.tool);
-  const { setTool, removeDraft } = useStore.getState();
+  const { setTool, undoDraftStroke } = useStore.getState();
   const lastDraft = [...items].reverse().find((a) => a.draft);
   return (
     <div className="ann-toolbar">
@@ -43,8 +43,8 @@ export function Toolbar2D({ items }: { items: AnnView[] }) {
       <button
         type="button"
         className="ann-tool"
-        title="撤销本项最后一条未提交标记"
-        onClick={() => lastDraft && removeDraft(lastDraft.key)}
+        title="撤销最后一笔或最后一条未提交标记"
+        onClick={() => lastDraft && undoDraftStroke(lastDraft.key)}
       >
         <Undo2 className="lu lu-sm" />
       </button>
@@ -78,7 +78,30 @@ function anchorPoint(shape: Shape2d): [number, number] {
   }
 }
 
-function ShapeSvg({ shape, num, selected, w, h }: { shape: Shape2d; num: number | string; selected: boolean; w: number; h: number }) {
+function hitShape(shape: Shape2d, nx: number, ny: number): boolean {
+  if (shape.tool === "pen") {
+    const allPts = [shape.points, ...(shape.strokes ?? [])].flat();
+    return allPts.some(([px, py]) => Math.hypot(px - nx, py - ny) < 0.045);
+  }
+  const [px, py] = anchorPoint(shape);
+  return Math.hypot(px - nx, py - ny) < 0.045;
+}
+
+function ShapeSvg({
+  shape,
+  num,
+  selected,
+  w,
+  h,
+  showBadge = true,
+}: {
+  shape: Shape2d;
+  num: number | string;
+  selected: boolean;
+  w: number;
+  h: number;
+  showBadge?: boolean;
+}) {
   const lw = selected ? 2.2 : 1.75;
   let bx = 0;
   let by = 0;
@@ -118,18 +141,28 @@ function ShapeSvg({ shape, num, selected, w, h }: { shape: Shape2d; num: number 
       );
       break;
     case "pen": {
+      const strokes = [shape.points, ...(shape.strokes ?? [])];
       const [first] = shape.points;
       bx = (first?.[0] ?? 0) * w;
       by = (first?.[1] ?? 0) * h;
       body = (
-        <polyline
-          points={shape.points.map((p) => `${p[0] * w},${p[1] * h}`).join(" ")}
-          fill="none"
-          stroke={MARK}
-          strokeWidth={lw}
-          strokeLinejoin="round"
-          strokeLinecap="round"
-        />
+        <>
+          {strokes.map((pts, idx) =>
+            pts.length === 1 ? (
+              <circle key={idx} cx={pts[0]![0] * w} cy={pts[0]![1] * h} r={lw} fill={MARK} />
+            ) : (
+              <polyline
+                key={idx}
+                points={pts.map((p) => `${p[0] * w},${p[1] * h}`).join(" ")}
+                fill="none"
+                stroke={MARK}
+                strokeWidth={lw}
+                strokeLinejoin="round"
+                strokeLinecap="round"
+              />
+            ),
+          )}
+        </>
       );
       break;
     }
@@ -145,6 +178,7 @@ function ShapeSvg({ shape, num, selected, w, h }: { shape: Shape2d; num: number 
       );
       break;
   }
+  if (!showBadge) return <g>{body}</g>;
   const label = `#${num}`;
   const tw = label.length * 6.6 + 9;
   const lx = Math.max(4, Math.min(w - tw - 4, bx));
@@ -246,8 +280,7 @@ export function Stage2D({
     if (tool === "browse" || tool === "pin3d") {
       const hit = anns.find((a) => {
         if (a.anchor.kind !== "spatial2d") return false;
-        const [px, py] = anchorPoint(a.anchor.shape);
-        return Math.hypot(px - nx, py - ny) < 0.045;
+        return hitShape(a.anchor.shape, nx, ny);
       });
       if (hit) select(hit.key);
       else onIdleClick?.();
@@ -294,6 +327,15 @@ export function Stage2D({
     }
     return true;
   });
+  const hasActivePenDraftOnCurrentFrame = visible.some((a) => {
+    if (!a.draft || a.anchor.kind !== "spatial2d" || a.anchor.shape.tool !== "pen") return false;
+    if (videoTimeSec === undefined) return true;
+    const vf = a.anchor.video_frame;
+    if (videoFrame?.frame != null && vf?.frame != null) {
+      return vf.frame === videoFrame.frame;
+    }
+    return vf ? Math.abs(vf.time_sec - (videoTimeSec ?? 0)) < 0.02 : false;
+  });
   const cursor = tool !== "browse" ? "crosshair" : "";
 
   return (
@@ -306,7 +348,16 @@ export function Stage2D({
               <ShapeSvg key={a.key} shape={a.anchor.shape} num={a.seq} selected={a.key === selected} w={frame.w} h={frame.h} />
             ) : null,
           )}
-          {drag && <ShapeSvg shape={dragShape(drag, nat)} num="·" selected w={frame.w} h={frame.h} />}
+          {drag && (
+            <ShapeSvg
+              shape={dragShape(drag, nat)}
+              num="·"
+              selected
+              showBadge={!(drag.tool === "pen" && hasActivePenDraftOnCurrentFrame)}
+              w={frame.w}
+              h={frame.h}
+            />
+          )}
         </svg>
       </div>
       {tool !== "browse" && TIPS[tool] ? <StageHud>{TIPS[tool]}</StageHud> : hud}
@@ -373,10 +424,162 @@ function resolveFrameIndex(sec: number, framePts: readonly number[] | undefined,
   return null;
 }
 
+export const MIN_VIDEO_RATE = 0.2;
+export const MAX_VIDEO_RATE = 8;
+const VIDEO_RATE_PRESETS = [0.2, 0.5, 0.75, 1, 1.25, 1.5, 2, 4, 8] as const;
+
+export function clampVideoRate(v: number): number {
+  const clamped = Math.max(MIN_VIDEO_RATE, Math.min(MAX_VIDEO_RATE, v));
+  return Math.round(clamped * 100) / 100;
+}
+
+export function formatVideoRate(rate: number): string {
+  return `${Number(rate.toFixed(2))}×`;
+}
+
+export function isTypingElement(el: EventTarget | Element | null): boolean {
+  if (!(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable || el.tagName === "TEXTAREA" || el.tagName === "SELECT") return true;
+  if (el.tagName === "INPUT") {
+    const type = (el as HTMLInputElement).type.toLowerCase();
+    return type !== "range" && type !== "button" && type !== "checkbox" && type !== "radio";
+  }
+  return false;
+}
+
+/** 视频 0.2× ~ 8× 倍速调节器（支持常用预设一键选、无级滑块微调、步进与双击重置 1×）。 */
+export function VideoSpeedControl({
+  rate,
+  onChange,
+  align = "right",
+}: {
+  rate: number;
+  onChange: (next: number) => void;
+  align?: "left" | "right";
+}) {
+  const [open, setOpen] = useState(false);
+
+  useEffect(() => {
+    if (!open) return;
+    const close = () => setOpen(false);
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        e.stopPropagation();
+        setOpen(false);
+      }
+    };
+    window.addEventListener("click", close);
+    window.addEventListener("keydown", onKey, true);
+    return () => {
+      window.removeEventListener("click", close);
+      window.removeEventListener("keydown", onKey, true);
+    };
+  }, [open]);
+
+  const stepRate = (dir: -1 | 1) => {
+    const step = rate < 2 || (rate === 2 && dir < 0) ? 0.1 : 0.5;
+    onChange(clampVideoRate(rate + dir * step));
+  };
+
+  return (
+    <div className="tp-speed-wrap" onClick={(e) => e.stopPropagation()}>
+      <button
+        type="button"
+        className={`tp-btn mono tp-speed-btn ${rate !== 1 ? "modified" : ""} ${open ? "open" : ""}`}
+        title="调节播放倍速 (0.2× – 8×，双击重置为 1×，滚轮微调)"
+        onClick={() => setOpen((v) => !v)}
+        onDoubleClick={() => onChange(1)}
+        onWheel={(e) => {
+          e.preventDefault();
+          stepRate(e.deltaY < 0 ? 1 : -1);
+        }}
+      >
+        <Gauge className="lu-xs" />
+        <span>{formatVideoRate(rate)}</span>
+      </button>
+
+      {open && (
+        <div className={`tp-speed-pop align-${align}`} role="dialog" aria-label="视频倍速调节">
+          <div className="tp-speed-head">
+            <span>播放速度</span>
+            <div style={{ display: "inline-flex", alignItems: "center", gap: 6 }}>
+              <span className="mono" style={{ fontWeight: 600, color: rate !== 1 ? "var(--brand)" : "var(--ink)" }}>
+                {formatVideoRate(rate)}
+              </span>
+              {rate !== 1 && (
+                <button
+                  type="button"
+                  className="tp-speed-reset"
+                  title="恢复 1× 常速"
+                  onClick={() => onChange(1)}
+                >
+                  <RotateCcw className="lu-xs" />
+                  <span>重置</span>
+                </button>
+              )}
+            </div>
+          </div>
+
+          <div className="tp-speed-slider-row">
+            <button
+              type="button"
+              className="scale-step-btn"
+              disabled={rate <= MIN_VIDEO_RATE}
+              title="减速"
+              onClick={() => stepRate(-1)}
+            >
+              <Minus className="lu-xs" />
+            </button>
+            <input
+              type="range"
+              className="scale-slider"
+              style={{ flex: 1, width: "auto" }}
+              min={MIN_VIDEO_RATE}
+              max={MAX_VIDEO_RATE}
+              step={0.1}
+              value={rate}
+              onChange={(e) => onChange(clampVideoRate(Number(e.target.value)))}
+            />
+            <button
+              type="button"
+              className="scale-step-btn"
+              disabled={rate >= MAX_VIDEO_RATE}
+              title="加速"
+              onClick={() => stepRate(1)}
+            >
+              <Plus className="lu-xs" />
+            </button>
+          </div>
+
+          <div className="tp-speed-presets">
+            {VIDEO_RATE_PRESETS.map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                className={`tp-speed-chip mono ${Math.abs(rate - preset) < 0.005 ? "on" : ""}`}
+                onClick={() => {
+                  onChange(preset);
+                  setOpen(false);
+                }}
+              >
+                {preset}×
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
 export function VideoStudio({ project, cp, item, anns }: StudioProps) {
   const video = useRef<HTMLVideoElement>(null);
   const [natural, setNatural] = useState<{ w: number; h: number } | null>(null);
   const [playing, setPlaying] = useState(false);
+  const [rate, setRate] = useState<number>(() => {
+    const saved = Number(localStorage.getItem("zornu-video-rate"));
+    return Number.isFinite(saved) && saved >= MIN_VIDEO_RATE && saved <= MAX_VIDEO_RATE ? clampVideoRate(saved) : 1;
+  });
   const [sec, setSec] = useState(0);
   const [duration, setDuration] = useState(item.kind === "video" ? (item.duration_sec ?? 0) : 0);
   const [measuredFps, setMeasuredFps] = useState<number | null>(null);
@@ -446,7 +649,7 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
       setSec(meta.mediaTime);
       if (lastMediaTime.current !== null) {
         const dt = meta.mediaTime - lastMediaTime.current;
-        if (dt > 0.004 && dt < 0.25 && fps === null) {
+        if (rate === 1 && dt > 0.004 && dt < 0.25 && fps === null) {
           setMeasuredFps(Math.round((1 / dt) * 100) / 100);
         }
       }
@@ -458,7 +661,7 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
       lastMediaTime.current = null;
       node.cancelVideoFrameCallback(handle);
     };
-  }, [playing, fps]);
+  }, [playing, fps, rate]);
 
   useEffect(() => {
     if (!seek || seek.itemId !== item.id) return;
@@ -466,9 +669,40 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
     setHighlight(seek.end !== undefined ? [seek.sec, seek.end] : null);
   }, [seek, item.id, goto]);
 
+  const updateRate = useCallback((next: number) => {
+    const clean = clampVideoRate(next);
+    setRate(clean);
+    localStorage.setItem("zornu-video-rate", String(clean));
+    if (video.current) {
+      video.current.playbackRate = clean;
+    }
+  }, []);
+
+  const toggle = useCallback(() => {
+    const node = video.current;
+    if (!node) return;
+    node.playbackRate = rate;
+    if (node.paused) void node.play();
+    else node.pause();
+  }, [rate]);
+
+  useEffect(() => {
+    if (video.current) {
+      video.current.playbackRate = rate;
+    }
+  }, [rate, item.id]);
+
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
-      if (document.activeElement instanceof HTMLInputElement) return;
+      const s = useStore.getState();
+      if (s.modal !== null || s.confirm !== null) return;
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
+      if (e.code === "Space" || e.key === " ") {
+        e.preventDefault();
+        toggle();
+        return;
+      }
       if (e.key === "ArrowLeft") {
         e.preventDefault();
         step(-1);
@@ -480,17 +714,11 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
     };
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [step]);
+  }, [step, toggle]);
 
   if (item.kind !== "video") return null;
   const src = projectFileUrl(project.manifest.project_id, item.path);
   const total = duration || 1;
-  const toggle = () => {
-    const node = video.current;
-    if (!node) return;
-    if (node.paused) void node.play();
-    else node.pause();
-  };
   const scrub = (e: ReactMouseEvent<HTMLDivElement>) => {
     const bar = e.currentTarget;
     const apply = (cx: number) => {
@@ -567,6 +795,7 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
             preload="auto"
             playsInline
             onLoadedMetadata={(e) => {
+              e.currentTarget.playbackRate = rate;
               setNatural({ w: e.currentTarget.videoWidth, h: e.currentTarget.videoHeight });
               setDuration(e.currentTarget.duration);
             }}
@@ -618,7 +847,7 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
         }}
       />
       <div className="studio-transport">
-        <button type="button" className="tp-btn" onClick={toggle} title="播放 / 暂停">
+        <button type="button" className="tp-btn" onClick={toggle} title="播放 / 暂停 (Space)">
           {playing ? <Pause className="lu lu-sm" /> : <Play className="lu lu-sm" />}
         </button>
         <button type="button" className="tp-btn mono" onClick={() => step(-1)} title={hasFrameTiming ? "上一帧" : "后退 40ms"}>
@@ -656,6 +885,7 @@ export function VideoStudio({ project, cp, item, anns }: StudioProps) {
             ))}
           </div>
         </div>
+        <VideoSpeedControl rate={rate} onChange={updateRate} />
         <button
           type="button"
           className="tp-btn"

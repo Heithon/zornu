@@ -3,6 +3,8 @@ import {
   Archive,
   Camera,
   Check,
+  ChevronLeft,
+  ChevronRight,
   Code2,
   Copy,
   FileText,
@@ -51,6 +53,7 @@ import type {
   TagFacet,
 } from "../../types/generated";
 import { ModelView } from "../annotator/LazyModelView";
+import { VideoSpeedControl, clampVideoRate, isTypingElement } from "../annotator/Stage2D";
 import { OrbitPreview } from "../assets/AssetInspector";
 import { PreviewCanvas, Seg, copyText } from "../common";
 
@@ -288,6 +291,7 @@ function AssetStudioBody({
 
   const joinBtnRef = useRef<HTMLButtonElement>(null);
   const uploadInputRef = useRef<HTMLInputElement>(null);
+  const filmstripRef = useRef<HTMLDivElement>(null);
 
   const activeStage: StageTab = availableTabs.some(([k]) => k === stageTab) ? stageTab : (availableTabs[0]?.[0] ?? "gallery");
 
@@ -299,6 +303,62 @@ function AssetStudioBody({
     }
     return previews.find((p) => p.is_primary) ?? previews[0];
   }, [previews, selectedPreviewKey]);
+
+  const activePreviewIndex = useMemo(() => {
+    if (!activePreview) return -1;
+    return previews.findIndex((p) => p.key === activePreview.key);
+  }, [previews, activePreview]);
+
+  function selectPreview(key: string) {
+    setSelectedPreviewKey(key);
+    setImgDim(null);
+    setZoom(1);
+    setStageTab("gallery");
+  }
+
+  function stepPreview(delta: -1 | 1) {
+    if (previews.length <= 1 || activePreviewIndex < 0) return;
+    const nextIndex = (activePreviewIndex + delta + previews.length) % previews.length;
+    const target = previews[nextIndex];
+    if (target) selectPreview(target.key);
+  }
+
+  useEffect(() => {
+    if (activeStage !== "gallery" || !activePreview) return;
+    const selectedEl = filmstripRef.current?.querySelector<HTMLElement>(".filmstrip-item.selected");
+    selectedEl?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  }, [activeStage, activePreview]);
+
+  useEffect(() => {
+    if (activeStage !== "gallery" || previews.length <= 1 || activePreviewIndex < 0) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      if (useStore.getState().picker) return;
+      const target = e.target;
+      if (
+        target instanceof HTMLElement &&
+        (target.isContentEditable ||
+          target.tagName === "INPUT" ||
+          target.tagName === "TEXTAREA" ||
+          target.tagName === "SELECT")
+      ) {
+        return;
+      }
+      if (e.key === "ArrowLeft") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const prev = previews[(activePreviewIndex - 1 + previews.length) % previews.length];
+        if (prev) selectPreview(prev.key);
+      } else if (e.key === "ArrowRight") {
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        const next = previews[(activePreviewIndex + 1) % previews.length];
+        if (next) selectPreview(next.key);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [activeStage, previews, activePreviewIndex]);
 
   const provider = manifest.auth ? providers.find(([d]) => d.provider === manifest.auth?.provider) : undefined;
   const providerStatus = provider?.[1];
@@ -787,6 +847,28 @@ function AssetStudioBody({
                     }}
                   />
                 </div>
+                {previews.length > 1 && (
+                  <>
+                    <button
+                      type="button"
+                      className="asset-gallery-nav prev"
+                      aria-label="上一张例图"
+                      title={`上一张 (${((activePreviewIndex - 1 + previews.length) % previews.length) + 1}/${previews.length} · ←)`}
+                      onClick={() => stepPreview(-1)}
+                    >
+                      <ChevronLeft className="lu" />
+                    </button>
+                    <button
+                      type="button"
+                      className="asset-gallery-nav next"
+                      aria-label="下一张例图"
+                      title={`下一张 (${((activePreviewIndex + 1) % previews.length) + 1}/${previews.length} · →)`}
+                      onClick={() => stepPreview(1)}
+                    >
+                      <ChevronRight className="lu" />
+                    </button>
+                  </>
+                )}
                 <div className="asset-gallery-overlay">
                   {activePreview.is_primary ? (
                     <span className="pill ok">
@@ -825,52 +907,23 @@ function AssetStudioBody({
             )}
           </div>
 
-          {/* 底部例图胶片栏（支持查看各个例图、一键重设主图、上传补充例图） */}
+          {/* 底部例图胶片栏（支持查看各个例图与上传补充例图） */}
           <div className="asset-filmstrip">
             <div className="asset-filmstrip-label">
               <span>例图与封面 ({previews.length})</span>
-              {activePreview && !activePreview.is_primary && (
-                <button
-                  type="button"
-                  className="btn-link"
-                  disabled={busyCover}
-                  onClick={() => void makePrimary(activePreview.key)}
-                >
-                  将当前选中设为主图
-                </button>
-              )}
             </div>
-            <div className="asset-filmstrip-track">
+            <div ref={filmstripRef} className="asset-filmstrip-track">
               {previews.map((item) => {
                 const isSelected = activeStage === "gallery" && activePreview?.key === item.key;
                 return (
                   <div
                     key={item.key}
                     className={`filmstrip-item ${isSelected ? "selected" : ""}`}
-                    onClick={() => {
-                      setSelectedPreviewKey(item.key);
-                      setImgDim(null);
-                      setZoom(1);
-                      setStageTab("gallery");
-                    }}
-                    title={`${item.label}${item.is_primary ? "（当前主图）" : " · 点击查看，可设为主图"}`}
+                    onClick={() => selectPreview(item.key)}
+                    title={`${item.label}${item.is_primary ? "（当前主图）" : ""}`}
                   >
                     <img src={item.url} alt={item.label} loading="lazy" />
-                    {item.is_primary ? (
-                      <span className="filmstrip-badge primary">主图</span>
-                    ) : (
-                      <button
-                        type="button"
-                        className="filmstrip-set-btn"
-                        disabled={busyCover}
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          void makePrimary(item.key);
-                        }}
-                      >
-                        设为主图
-                      </button>
-                    )}
+                    {item.is_primary && <span className="filmstrip-badge primary">主图</span>}
                   </div>
                 );
               })}
@@ -1556,6 +1609,25 @@ function VideoAssetStage({
     if (videoRef.current) videoRef.current.playbackRate = rate;
   }, [rate, selected]);
 
+  useEffect(() => {
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.ctrlKey || e.metaKey || e.altKey) return;
+      if (useStore.getState().picker) return;
+      if (isTypingElement(e.target) || isTypingElement(document.activeElement)) return;
+      if (e.code === "Space" || e.key === " ") {
+        const v = videoRef.current;
+        if (!v) return;
+        e.preventDefault();
+        e.stopPropagation();
+        v.playbackRate = rate;
+        if (v.paused) void v.play();
+        else v.pause();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [rate]);
+
   function snapFrame() {
     const v = videoRef.current;
     if (!v || !v.videoWidth || !v.videoHeight) return;
@@ -1581,13 +1653,14 @@ function VideoAssetStage({
           loop={loop}
           playsInline
           crossOrigin="anonymous"
-          onLoadedMetadata={(e) =>
+          onLoadedMetadata={(e) => {
+            e.currentTarget.playbackRate = rate;
             setMeta({
               w: e.currentTarget.videoWidth,
               h: e.currentTarget.videoHeight,
               dur: e.currentTarget.duration,
-            })
-          }
+            });
+          }}
         />
       </div>
       <div className="asset-media-controls">
@@ -1606,18 +1679,7 @@ function VideoAssetStage({
               {meta.w}×{meta.h} · {formatSec(meta.dur)}
             </span>
           )}
-          <div className="asset-mini-group">
-            {[0.5, 1, 1.5, 2].map((r) => (
-              <button
-                key={r}
-                type="button"
-                className={`asset-mini-btn mono ${rate === r ? "on" : ""}`}
-                onClick={() => setRate(r)}
-              >
-                {r}×
-              </button>
-            ))}
-          </div>
+          <VideoSpeedControl rate={rate} align="left" onChange={(next) => setRate(clampVideoRate(next))} />
           <button
             type="button"
             className={`asset-mini-btn ${loop ? "on" : ""}`}

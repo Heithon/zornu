@@ -1,5 +1,5 @@
-import { ArrowDownToLine, ArrowUpToLine, ExternalLink, FolderOpen, LayoutGrid, Maximize2, Plus, Send, Star, X } from "lucide-react";
-import { lazy, Suspense, useCallback, useEffect, useRef, useState } from "react";
+import { ArrowDownToLine, ArrowUpToLine, ExternalLink, FolderOpen, LayoutGrid, Maximize2, Minus, Plus, Send, Star, Trash2, X } from "lucide-react";
+import { lazy, Suspense, useCallback, useEffect, useRef, useState, type CSSProperties } from "react";
 import { api, projectFileUrl } from "../../api/client";
 import { useManifest, useRefreshProject } from "../../api/queries";
 import { drawLinkTile } from "../../lib/draw";
@@ -15,6 +15,8 @@ import { useBoard, type AnnView } from "../board";
 import { revealProjectTarget } from "../shell/StageHeader";
 
 const AudioStudio = lazy(() => import("../annotator/AudioStudio"));
+
+const CP_TILE_MIN = ["104px", "124px", "148px", "172px", "208px"] as const;
 
 function LinkThumb({ url }: { url: string }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -43,12 +45,15 @@ function TileThumb({ project, item }: { project: ProjectSnapshot; item: Delivera
 export function ProjectBoard() {
   const board = useBoard();
   const studioFullscreen = useStore((s) => s.studioFullscreen);
-  const { selectItem, setStudioFullscreen } = useStore.getState();
+  const cpScale = useStore((s) => s.cpScale);
+  const { selectItem, setStudioFullscreen, setCpScale } = useStore.getState();
   const refresh = useRefreshProject();
   const marked = useRef<string | null>(null);
+  const tilesRef = useRef<HTMLDivElement>(null);
   const projectId = board?.project.manifest.project_id;
   const unread = board?.project.unread_checkpoint_id;
   const cpId = board?.cp?.id;
+  const activeItemId = board?.item?.id;
 
   useEffect(() => {
     if (!projectId || !unread || cpId !== unread || marked.current === `${projectId}/${unread}`) return;
@@ -56,17 +61,36 @@ export function ProjectBoard() {
     void api.markRead(projectId, unread).then(() => refresh(projectId));
   }, [projectId, unread, cpId, refresh]);
 
+  useEffect(() => {
+    if (!activeItemId) return;
+    tilesRef.current?.querySelector<HTMLElement>(".cp-tile.selected")?.scrollIntoView({ block: "nearest" });
+  }, [cpId, activeItemId]);
+
   if (!board) return null;
-  const { project, cps, cp, item, anns } = board;
+  const { project, timeline, cps, cp, item, anns } = board;
   if (!cp || !item) {
+    const pushCmd = `zornu push ${project.workspace_dir} --timeline "${timeline.name}" --title … --items @items.json`;
     return (
       <div className="proj-board-stack">
         <div className="cp-board-card" style={{ alignItems: "center", textAlign: "center", padding: "40px 24px", gap: 10 }}>
           <Mascot size={66} />
-          <div style={{ fontSize: 13.5, fontWeight: 600 }}>等待 Agent 推送首个阶段节点</div>
+          <div style={{ fontSize: 13.5, fontWeight: 600 }}>时间线「{timeline.name}」等待推送首个阶段节点</div>
           <div className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-            zornu_project_push / zornu push {project.workspace_dir} --title … --items @items.json
+            zornu_project_push (timeline=&quot;{timeline.name}&quot;) / {pushCmd}
           </div>
+          <button
+            type="button"
+            className="btn btn-soft btn-sm"
+            style={{ marginTop: 4 }}
+            onClick={() =>
+              void copyText(
+                `请在项目 ${project.workspace_dir} 的时间线「${timeline.name}」下推进当前任务，完成后调用 zornu_project_push（timeline="${timeline.name}"）推送阶段成果并告知我。`,
+                `已复制时间线「${timeline.name}」协作提示词`,
+              )
+            }
+          >
+            <span>复制此时间线协作提示词</span>
+          </button>
         </div>
       </div>
     );
@@ -88,20 +112,59 @@ export function ProjectBoard() {
             </div>
             <div className="cp-board-desc">{cp.summary}</div>
           </div>
-          <div style={{ display: "flex", alignItems: "center", gap: 6 }}>
+          <div style={{ display: "flex", alignItems: "center", gap: 6, flexWrap: "wrap" }}>
             <span className="pill neutral mono">{cp.items.length} 项阶段产物</span>
             {openCount > 0 && (
               <span className="pill neutral mono" style={{ color: "var(--brand)" }}>
                 {openCount} 处精准批注
               </span>
             )}
+            <div className="scale-ctrl" style={{ height: 22, padding: "0 5px", gap: 4 }} title="调节产物卡片尺寸以展示更多">
+              <button
+                type="button"
+                className="scale-step-btn"
+                style={{ width: 16, height: 16 }}
+                onClick={() => setCpScale(cpScale - 1)}
+                title="缩小卡片"
+              >
+                <Minus className="lu-xs" />
+              </button>
+              <input
+                type="range"
+                className="scale-slider"
+                style={{ width: 48 }}
+                min={1}
+                max={5}
+                step={1}
+                value={cpScale}
+                onChange={(e) => setCpScale(Number(e.target.value))}
+              />
+              <button
+                type="button"
+                className="scale-step-btn"
+                style={{ width: 16, height: 16 }}
+                onClick={() => setCpScale(cpScale + 1)}
+                title="放大卡片"
+              >
+                <Plus className="lu-xs" />
+              </button>
+            </div>
           </div>
         </div>
-        <div className="cp-tiles-grid">
+        <div
+          ref={tilesRef}
+          className={`cp-tiles-grid ${cpScale === 1 ? "density-xs" : cpScale === 2 ? "density-sm" : ""}`}
+          style={{ "--cp-tile-min": CP_TILE_MIN[cpScale - 1] ?? "148px" } as CSSProperties}
+        >
           {cp.items.map((it) => {
             const km = ITEM_KIND_META[it.kind];
             const own = anns.filter((a) => a.itemId === it.id && a.status !== "resolved");
             const loc = itemLocation(it);
+            const maxVisibleSeq = cpScale <= 2 ? 2 : 3;
+            const annText =
+              own.length > maxVisibleSeq
+                ? `#${own.slice(0, maxVisibleSeq).map((a) => a.seq).join(",#")} +${own.length - maxVisibleSeq}`
+                : `#${own.map((a) => a.seq).join(",#")}`;
             return (
               <article key={it.id} className={`cp-tile ${it.id === item.id ? "selected" : ""}`} onClick={() => selectItem(it.id)}>
                 <div className="cp-tile-thumb">
@@ -110,7 +173,11 @@ export function ProjectBoard() {
                     <km.icon className="lu lu-sm" />
                     <span>{km.label}</span>
                   </span>
-                  {own.length > 0 && <span className="cp-tile-ann-badge mono">#{own.map((a) => a.seq).join(",#")}</span>}
+                  {own.length > 0 && (
+                    <span className="cp-tile-ann-badge mono" title={own.map((a) => `#${a.seq}`).join(", ")}>
+                      {annText}
+                    </span>
+                  )}
                   <button
                     type="button"
                     className="cp-tile-expand"
@@ -314,7 +381,7 @@ export function ProjectRightRail() {
   }, [cpCount, activeCpId, tab, syncTimelineScroll]);
 
   if (!board) return <div className="insp-scroll" />;
-  const { project, cps, cp, anns, notes } = board;
+  const { project, timeline, cps, cp, anns, notes } = board;
   const id = project.manifest.project_id;
   const assets = project.manifest.assets;
   const pending = assets.filter((a) => a.state === "pending").length;
@@ -346,14 +413,45 @@ export function ProjectRightRail() {
     }
   };
 
-  async function resolveAll() {
+  async function setAllStatus(nextStatus: "open" | "resolved") {
     if (!cp) return;
     try {
-      await api.resolve(id, cp.id);
+      await api.setCheckpointFeedbackStatus(id, cp.id, nextStatus);
       refresh(id);
-      toast(`已将 ${cpCode(cp, cps)} 的批注标记为已解决`);
+      toast(
+        nextStatus === "resolved"
+          ? `已将 ${cpCode(cp, cps)} 的批注标为已解决`
+          : `已将 ${cpCode(cp, cps)} 的批注重新标为待处理`,
+      );
     } catch (error) {
       toast(`操作失败：${errorText(error)}`);
+    }
+  }
+
+  async function toggleNoteStatus(a: AnnView) {
+    if (a.draft) return;
+    const nextStatus = a.status === "resolved" ? "open" : "resolved";
+    try {
+      await api.updateFeedbackStatus(id, a.key, nextStatus);
+      refresh(id);
+      toast(`批注 #${a.seq} 已标为${nextStatus === "resolved" ? "已解决" : "待处理"}`);
+    } catch (error) {
+      toast(`更新状态失败：${errorText(error)}`);
+    }
+  }
+
+  async function removeNote(a: AnnView) {
+    if (a.draft) {
+      removeDraft(a.key);
+      return;
+    }
+    try {
+      await api.deleteFeedback(id, a.key);
+      if (useStore.getState().selected === a.key) select(null);
+      refresh(id);
+      toast(`已删除批注 #${a.seq}`);
+    } catch (error) {
+      toast(`删除批注失败：${errorText(error)}`);
     }
   }
 
@@ -369,6 +467,7 @@ export function ProjectRightRail() {
 
   const drafts = anns.filter((a) => a.draft);
   const open = anns.filter((a) => a.status === "open");
+  const resolved = anns.filter((a) => a.status === "resolved");
 
   return (
     <>
@@ -390,9 +489,11 @@ export function ProjectRightRail() {
           <section className={`insp-pane-timeline ${cp && anns.length > 0 ? "with-feedback" : "expanded"}`}>
             <div className="insp-pane-head">
               <div className="sec-label" style={{ width: "100%" }}>
-                <span>阶段记录 ({cps.length})</span>
+                <span style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }} title={timeline.name}>
+                  {timeline.name} · 阶段 ({cps.length})
+                </span>
                 {cp && (
-                  <span className="mono" style={{ color: "var(--ink-3)", fontWeight: 500 }}>
+                  <span className="mono" style={{ color: "var(--ink-3)", fontWeight: 500, flexShrink: 0 }}>
                     当前 {cpCode(cp, cps)}
                   </span>
                 )}
@@ -517,11 +618,15 @@ export function ProjectRightRail() {
                         清空草稿
                       </button>
                     )}
-                    {open.length > 0 && (
-                      <button type="button" style={{ color: "var(--ink-3)", fontWeight: 500 }} onClick={() => void resolveAll()}>
+                    {open.length > 0 ? (
+                      <button type="button" style={{ color: "var(--ink-3)", fontWeight: 500 }} onClick={() => void setAllStatus("resolved")}>
                         标为已解决
                       </button>
-                    )}
+                    ) : resolved.length > 0 ? (
+                      <button type="button" style={{ color: "var(--ink-3)", fontWeight: 500 }} onClick={() => void setAllStatus("open")}>
+                        标为待处理
+                      </button>
+                    ) : null}
                   </span>
                 </div>
               </div>
@@ -534,7 +639,7 @@ export function ProjectRightRail() {
                       return (
                         <div key={a.key} className={`fb-row ${selected === a.key ? "active" : ""}`} onClick={() => focus(a)}>
                           <div className="fb-row-hdr">
-                            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0 }}>
+                            <span style={{ display: "inline-flex", alignItems: "center", gap: 5, minWidth: 0, flex: 1 }}>
                               <span className="ann-num-tag mono">#{a.seq}</span>
                               <span
                                 style={{ fontWeight: 560, color: "var(--ink-2)", whiteSpace: "nowrap", overflow: "hidden", textOverflow: "ellipsis" }}
@@ -546,7 +651,7 @@ export function ProjectRightRail() {
                               <button
                                 type="button"
                                 className="icon-btn"
-                                style={{ width: 18, height: 18 }}
+                                style={{ width: 18, height: 18, flexShrink: 0 }}
                                 title="删除此条草稿"
                                 onClick={(e) => {
                                   e.stopPropagation();
@@ -556,8 +661,29 @@ export function ProjectRightRail() {
                                 <X className="lu lu-sm" />
                               </button>
                             ) : (
-                              <span className={`pill ${a.status === "resolved" ? "ok" : "info"}`} style={{ height: 17, padding: "0 5px", fontSize: 10 }}>
-                                {a.status === "resolved" ? "已解决" : "待处理"}
+                              <span style={{ display: "inline-flex", alignItems: "center", gap: 4, flexShrink: 0 }}>
+                                <button
+                                  type="button"
+                                  className={`pill fb-status-btn ${a.status === "resolved" ? "ok" : "info"}`}
+                                  title={a.status === "resolved" ? "点击切换为待处理" : "点击标为已解决"}
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void toggleNoteStatus(a);
+                                  }}
+                                >
+                                  {a.status === "resolved" ? "已解决" : "待处理"}
+                                </button>
+                                <button
+                                  type="button"
+                                  className="icon-btn fb-del-btn"
+                                  title="删除此条批注"
+                                  onClick={(e) => {
+                                    e.stopPropagation();
+                                    void removeNote(a);
+                                  }}
+                                >
+                                  <Trash2 className="lu-xs" />
+                                </button>
                               </span>
                             )}
                           </div>
@@ -565,7 +691,11 @@ export function ProjectRightRail() {
                             {anchorLabel(a.anchor)}
                           </div>
                           <div className="fb-row-note">
-                            {a.note || <span style={{ color: "var(--ink-3)" }}>（在下方输入框填写修改要求并提交…）</span>}
+                            {a.note || (
+                              <span style={{ color: "var(--ink-3)" }}>
+                                {a.draft ? "（在下方输入框填写修改要求并提交…）" : "（未填写修改要求）"}
+                              </span>
+                            )}
                           </div>
                         </div>
                       );

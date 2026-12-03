@@ -22,6 +22,7 @@ impl From<anyhow::Error> for HttpError {
             Some(
                 StoreError::UnknownProject
                 | StoreError::UnknownDeliverable
+                | StoreError::UnknownFeedback
                 | StoreError::MissingAsset(_),
             ) => StatusCode::NOT_FOUND,
             Some(StoreError::UnsafePath) => StatusCode::FORBIDDEN,

@@ -140,11 +140,15 @@ export type CheckoutReceipt = { uid: AssetUid, copied_to: SafeRelPath, source_ha
 
 export type CheckoutRequest = { project_dir: string, asset_uid: AssetUid, dest_rel_path: SafeRelPath, note?: string | null, force?: boolean | null, };
 
-export type Checkpoint = { id: CheckpointId, code?: string | null, title: string, summary: string, created_at: string, starred: boolean, items: Array<DeliverableItem>, };
+export type Checkpoint = { id: CheckpointId, timeline_id?: string | null, code?: string | null, title: string, summary: string, created_at: string, starred: boolean, items: Array<DeliverableItem>, };
 
 export type CheckpointId = string;
 
-export type CheckpointRequest = { title: string, summary: string, items: Array<DeliverableItem>, entries?: Array<ProjectEntry> | null, };
+export type CheckpointRequest = {
+/**
+ * 目标时间线 ID 或任务时间线名称；不存在时自动新建同名时间线。
+ */
+timeline?: string | null, title: string, summary: string, items: Array<DeliverableItem>, entries?: Array<ProjectEntry> | null, };
 
 export type ConnectorCall = { project_dir: string, asset_uid: AssetUid, params?: { [key in string]?: JsonValue }, output: SafeRelPath, };
 
@@ -153,6 +157,8 @@ export type ConnectorReceipt = { output: SafeRelPath, stdout: string, stderr: st
 export type ConnectorRequest = { "action": "call" } & ConnectorCall | { "action": "cred_define" } & DefineCredential | { "action": "cred_prompt" } & PromptCredential;
 
 export type ControlledTag = `${TagFacet}:${string}`;
+
+export type CreateTimelineRequest = { name: string, };
 
 export type CredentialDefinition = { provider: string, display_name: string, fields: Array<string>, handshake?: CredentialHandshake | null, };
 
@@ -272,7 +278,7 @@ export type ProjectCopyStatus = { uid: AssetUid, copied_to: SafeRelPath, source_
 
 export type ProjectEntry = { "kind": "file", id: string, label: string, target: SafeRelPath, } | { "kind": "command", id: string, label: string, command: string, url?: string | null, };
 
-export type ProjectEvent = { "type": "project_updated", project_id: string, } | { "type": "checkpoint_pushed", project_id: string, checkpoint_id: CheckpointId, code?: string | null, title: string, } | { "type": "feedback_changed", project_id: string, checkpoint_id?: CheckpointId | null, } | { "type": "project_index_error", project_id?: string | null, message: string, };
+export type ProjectEvent = { "type": "project_updated", project_id: string, } | { "type": "checkpoint_pushed", project_id: string, checkpoint_id: CheckpointId, timeline_id?: string | null, timeline_name?: string | null, code?: string | null, title: string, } | { "type": "feedback_changed", project_id: string, checkpoint_id?: CheckpointId | null, } | { "type": "project_index_error", project_id?: string | null, message: string, };
 
 export type ProjectFeedback = { workspace_dir: string, feedback: Array<FeedbackNote>, };
 
@@ -308,13 +314,35 @@ assets: Array<ProjectAsset>,
  */
 entries: Array<ProjectEntry>,
 /**
+ * 按具体任务切分的多条阶段时间线（为空时所有历史节点自动归入默认时间线）。
+ */
+timelines?: Array<ProjectTimeline>,
+/**
  * Agent 按阶段提交的多模态成果节点时间轴列表。
  */
 checkpoints: Array<Checkpoint>, };
 
-export type ProjectPushRequest = { project_dir: string, title: string, summary: string, items: Array<DeliverableItem>, entries?: Array<ProjectEntry> | null, };
+export type ProjectPushRequest = { project_dir: string,
+/**
+ * 目标时间线 ID 或任务时间线名称；匹配已有时间线或自动按该名称新建任务时间线，省略时归入默认活跃时间线。
+ */
+timeline?: string | null, title: string, summary: string, items: Array<DeliverableItem>, entries?: Array<ProjectEntry> | null, };
 
 export type ProjectSnapshot = { manifest: ProjectManifest, workspace_dir: string, dir_status: DirectoryStatus, unread_checkpoint_id?: CheckpointId | null, asset_statuses: Array<ProjectCopyStatus>, };
+
+export type ProjectTimeline = {
+/**
+ * 时间线稳定标识（如 `"main"` 或 `"tl_..."`）。
+ */
+id: string,
+/**
+ * 时间线显示名称（对应具体创作任务）。
+ */
+name: string,
+/**
+ * 已完成任务是否归档折叠。
+ */
+archived: boolean, };
 
 export type ProjectType = "video" | "game" | "hybrid";
 
@@ -358,7 +386,11 @@ export type SetPrimaryPreviewRequest = {
  */
 key: string, };
 
-export type Shape2d = { "tool": "pin", x: NormalizedCoord, y: NormalizedCoord, } | { "tool": "rect", x: NormalizedCoord, y: NormalizedCoord, w: NormalizedCoord, h: NormalizedCoord, } | { "tool": "arrow", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, } | { "tool": "pen", points: Array<[NormalizedCoord, NormalizedCoord]>, } | { "tool": "eyedropper", x: NormalizedCoord, y: NormalizedCoord, hex: HexColor, luminance_pct: number, } | { "tool": "ruler", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, pixel_len: number, frame_ratio_pct: number, };
+export type Shape2d = { "tool": "pin", x: NormalizedCoord, y: NormalizedCoord, } | { "tool": "rect", x: NormalizedCoord, y: NormalizedCoord, w: NormalizedCoord, h: NormalizedCoord, } | { "tool": "arrow", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, } | { "tool": "pen", points: Array<[NormalizedCoord, NormalizedCoord]>,
+/**
+ * 提交前在同一帧或图片上追加的后续多笔独立轨迹（兼容单笔老数据时省略）。
+ */
+strokes?: Array<Array<[NormalizedCoord, NormalizedCoord]>>, } | { "tool": "eyedropper", x: NormalizedCoord, y: NormalizedCoord, hex: HexColor, luminance_pct: number, } | { "tool": "ruler", x1: NormalizedCoord, y1: NormalizedCoord, x2: NormalizedCoord, y2: NormalizedCoord, pixel_len: number, frame_ratio_pct: number, };
 
 export type SpatialProfile = { unit_scale: number, up_axis: string, forward_axis: string, ground_offset: number, host_slots?: { [key in string]?: HostSlot } | null, };
 
@@ -374,6 +406,8 @@ export type TagsRequest = { facet?: TagFacet | null, };
 
 export type ToolCall = { "name": "zornu_asset_search", "arguments": SearchRequest } | { "name": "zornu_asset_inspect", "arguments": InspectRequest } | { "name": "zornu_tags_list", "arguments": TagsRequest } | { "name": "zornu_asset_register", "arguments": RegisterRequest } | { "name": "zornu_asset_checkout", "arguments": CheckoutRequest } | { "name": "zornu_project_index", "arguments": ProjectIndexRequest } | { "name": "zornu_project_push", "arguments": ProjectPushRequest } | { "name": "zornu_project_pull_feedback", "arguments": PullFeedbackRequest } | { "name": "zornu_connector_call", "arguments": ConnectorRequest };
 
+export type UpdateFeedbackStatusRequest = { status: FeedbackStatus, };
+
 export type UpdateState = "disabled" | "offline" | "current" | "available" | "applied";
 
 export type UpdateStatus = { state: UpdateState,
@@ -385,5 +419,7 @@ current: string,
  * 查询到的发布版本。处于 applied 时为已安装、待重启的版本。
  */
 latest?: string | null, };
+
+export type UpdateTimelineRequest = { name?: string | null, archived?: boolean | null, };
 
 export type VideoFrameRef = { frame?: number | null, time_sec: number, };

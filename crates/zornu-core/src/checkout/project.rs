@@ -10,8 +10,8 @@ use cap_std::fs::{Dir, OpenOptions};
 use rusqlite::{Connection, OptionalExtension, Transaction, TransactionBehavior, params};
 use serde_json::Value;
 use zornu_types::{
-    AssetUid, Checkpoint, ProjectAsset, ProjectCopyStatus, ProjectEntry, ProjectManifest,
-    ProjectType, SafeRelPath,
+    AssetUid, Checkpoint, DEFAULT_TIMELINE_ID, DEFAULT_TIMELINE_NAME, ProjectAsset,
+    ProjectCopyStatus, ProjectEntry, ProjectManifest, ProjectTimeline, ProjectType, SafeRelPath,
 };
 
 use crate::{
@@ -84,6 +84,54 @@ impl Document {
             }
         }
         self.changed = true;
+        Ok(())
+    }
+
+    pub(crate) fn sync_timelines(&mut self) -> Result<()> {
+        let object = self.raw.as_object_mut().expect("parsed project object");
+        if self.manifest.timelines.is_empty() {
+            object.remove("timelines");
+        } else {
+            object.insert(
+                "timelines".to_owned(),
+                serde_json::to_value(&self.manifest.timelines)?,
+            );
+        }
+        self.changed = true;
+        Ok(())
+    }
+
+    pub(crate) fn sync_checkpoints(&mut self) -> Result<()> {
+        let object = self.raw.as_object_mut().expect("parsed project object");
+        object.insert(
+            "checkpoints".to_owned(),
+            serde_json::to_value(&self.manifest.checkpoints)?,
+        );
+        self.changed = true;
+        Ok(())
+    }
+
+    pub(crate) fn ensure_legacy_main_timeline(&mut self) -> Result<()> {
+        let has_main_cp = self.manifest.checkpoints.iter().any(|c| {
+            c.timeline_id.as_deref().unwrap_or(DEFAULT_TIMELINE_ID) == DEFAULT_TIMELINE_ID
+        });
+        if has_main_cp
+            && !self
+                .manifest
+                .timelines
+                .iter()
+                .any(|t| t.id == DEFAULT_TIMELINE_ID)
+        {
+            self.manifest.timelines.insert(
+                0,
+                ProjectTimeline {
+                    id: DEFAULT_TIMELINE_ID.to_owned(),
+                    name: DEFAULT_TIMELINE_NAME.to_owned(),
+                    archived: false,
+                },
+            );
+            self.sync_timelines()?;
+        }
         Ok(())
     }
 
@@ -290,6 +338,7 @@ impl Workspace {
                 summary: String::new(),
                 assets: vec![],
                 entries: vec![],
+                timelines: vec![],
                 checkpoints: vec![],
             };
             let data = serde_json::to_vec_pretty(&manifest)?;
@@ -342,6 +391,19 @@ impl Workspace {
         let before = self.manifest_text()?;
         scan::check(before.as_bytes())?;
         let manifest: ProjectManifest = scan::metadata(before.as_bytes())?;
+        let mut timeline_ids = HashSet::new();
+        let mut timeline_names = HashSet::new();
+        for tl in &manifest.timelines {
+            if tl.name.trim().is_empty() {
+                return Err(StoreError::Layout("时间线名称不能为空"));
+            }
+            if !timeline_ids.insert(tl.id.to_lowercase()) {
+                return Err(StoreError::ProjectConflict("时间线 ID 重复"));
+            }
+            if !timeline_names.insert(tl.name.trim().to_lowercase()) {
+                return Err(StoreError::ProjectConflict("时间线名称重复"));
+            }
+        }
         let mut checkpoints = HashSet::new();
         for cp in &manifest.checkpoints {
             if !checkpoints.insert(cp.id.as_str().to_lowercase()) {

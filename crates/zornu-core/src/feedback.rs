@@ -5,7 +5,8 @@ use cap_fs_ext::{FollowSymlinks, OpenOptionsFollowExt};
 use cap_std::fs::{Dir, OpenOptions};
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use zornu_types::{
-    CheckpointId, DeliverableItem, FeedbackAnchor, FeedbackNote, ProjectEvent, SafeRelPath,
+    CheckpointId, DeliverableItem, FeedbackAnchor, FeedbackNote, FeedbackStatus, ProjectEvent,
+    SafeRelPath,
 };
 
 use crate::{
@@ -343,4 +344,251 @@ impl AssetStore {
         tx.commit()?;
         Ok(notes)
     }
+
+    pub fn update_feedback_status(
+        &mut self,
+        project: &str,
+        note_id: &str,
+        status: FeedbackStatus,
+    ) -> Result<FeedbackNote> {
+        let status_str = match status {
+            FeedbackStatus::Open => "open",
+            FeedbackStatus::Resolved => "resolved",
+        };
+        let exists: Option<i32> = self
+            .db
+            .query_row("SELECT 1 FROM projects WHERE id=?1", [project], |r| {
+                r.get(0)
+            })
+            .optional()?;
+        if exists.is_none() {
+            return Err(StoreError::UnknownProject);
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let row: Option<(String, String)> = tx
+            .query_row(
+                "SELECT checkpoint_id,status FROM feedback_notes WHERE project_id=?1 AND id=?2",
+                params![project, note_id],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?;
+        let (cp_raw, current) = row.ok_or(StoreError::UnknownFeedback)?;
+        let cp: CheckpointId = cp_raw.parse()?;
+        if current != status_str {
+            tx.execute(
+                "UPDATE feedback_notes SET status=?1 WHERE project_id=?2 AND id=?3",
+                params![status_str, project, note_id],
+            )?;
+            record(
+                &tx,
+                &ProjectEvent::FeedbackChanged {
+                    project_id: project.to_owned(),
+                    checkpoint_id: Some(cp),
+                },
+            )?;
+        }
+        let note = {
+            let mut stmt =
+                tx.prepare(&format!("{SELECT_NOTE} WHERE f.project_id=?1 AND f.id=?2"))?;
+            let mut rows = stmt.query(params![project, note_id])?;
+            read_note(rows.next()?.expect("updated feedback row"))?
+        };
+        tx.commit()?;
+        Ok(note)
+    }
+
+    pub fn set_checkpoint_feedback_status(
+        &mut self,
+        project: &str,
+        cp: &CheckpointId,
+        status: FeedbackStatus,
+    ) -> Result<Vec<FeedbackNote>> {
+        let status_str = match status {
+            FeedbackStatus::Open => "open",
+            FeedbackStatus::Resolved => "resolved",
+        };
+        let (workspace, pending): (String, bool) = self
+            .db
+            .query_row(
+                "SELECT workspace_dir,dir_status='online' AND EXISTS
+               (SELECT 1 FROM feedback_writes WHERE project_id=?1) FROM projects WHERE id=?1",
+                [project],
+                |r| Ok((r.get(0)?, r.get(1)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownProject)?;
+        if pending {
+            let (work, doc) = self.project(Path::new(&workspace))?;
+            if doc.manifest.project_id != project {
+                return Err(StoreError::ProjectConflict("项目目录已绑定另一项目 ID"));
+            }
+            recover(&mut self.db, &work, project)?;
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        if tx.execute(
+            "UPDATE feedback_notes SET status=?1
+            WHERE project_id=?2 AND checkpoint_id=?3 AND status!=?1",
+            params![status_str, project, cp.as_str()],
+        )? > 0
+        {
+            record(
+                &tx,
+                &ProjectEvent::FeedbackChanged {
+                    project_id: project.to_owned(),
+                    checkpoint_id: Some(cp.clone()),
+                },
+            )?;
+        }
+        let notes = {
+            let mut stmt = tx.prepare(&format!(
+                "{SELECT_NOTE} WHERE f.project_id=?1 AND f.checkpoint_id=?2 ORDER BY f.seq_num"
+            ))?;
+            let mut rows = stmt.query(params![project, cp.as_str()])?;
+            let mut notes = Vec::new();
+            while let Some(row) = rows.next()? {
+                notes.push(read_note(row)?);
+            }
+            notes
+        };
+        tx.commit()?;
+        Ok(notes)
+    }
+
+    pub fn delete_feedback(&mut self, project: &str, note_id: &str) -> Result<()> {
+        let (workspace, online, pending): (String, bool, bool) = self
+            .db
+            .query_row(
+                "SELECT workspace_dir,dir_status='online',EXISTS
+               (SELECT 1 FROM feedback_writes WHERE project_id=?1) FROM projects WHERE id=?1",
+                [project],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?
+            .ok_or(StoreError::UnknownProject)?;
+        let target: Option<(String, u32, bool)> = self
+            .db
+            .query_row(
+                "SELECT checkpoint_id,seq_num,
+                raw_snapshot_rel IS NOT NULL OR marked_snapshot_rel IS NOT NULL
+                FROM feedback_notes WHERE project_id=?1 AND id=?2",
+                params![project, note_id],
+                |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
+            )
+            .optional()?;
+        let (cp_raw, seq, has_images) = target.ok_or(StoreError::UnknownFeedback)?;
+        let cp: CheckpointId = cp_raw.parse()?;
+        if online && (pending || has_images) {
+            let (work, doc) = self.project(Path::new(&workspace))?;
+            if doc.manifest.project_id != project {
+                return Err(StoreError::ProjectConflict("项目目录已绑定另一项目 ID"));
+            }
+            if pending {
+                recover(&mut self.db, &work, project)?;
+            }
+            if has_images {
+                remove_snapshot_pair(&work.control, &cp, seq)?;
+            }
+        }
+        let tx = self
+            .db
+            .transaction_with_behavior(TransactionBehavior::Immediate)?;
+        let deleted = tx.execute(
+            "DELETE FROM feedback_notes WHERE project_id=?1 AND id=?2",
+            params![project, note_id],
+        )?;
+        if deleted == 0 {
+            return Err(StoreError::UnknownFeedback);
+        }
+        record(
+            &tx,
+            &ProjectEvent::FeedbackChanged {
+                project_id: project.to_owned(),
+                checkpoint_id: Some(cp),
+            },
+        )?;
+        tx.commit()?;
+        Ok(())
+    }
+}
+
+fn remove_snapshot_pair(control: &Dir, cp: &CheckpointId, seq: u32) -> Result<()> {
+    let feedback_dir = match tree::child_dir(control, "feedback") {
+        Ok(dir) => dir,
+        Err(StoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    let cp_dir = match tree::child_dir(&feedback_dir, cp.as_str()) {
+        Ok(dir) => dir,
+        Err(StoreError::Io(e)) if e.kind() == io::ErrorKind::NotFound => return Ok(()),
+        Err(e) => return Err(e),
+    };
+    for kind in ["raw", "marked"] {
+        let name = format!("ann_{seq}_{kind}.png");
+        match cp_dir.symlink_metadata(&name) {
+            Ok(meta) => {
+                tree::plain(&meta)?;
+                if !meta.is_file() {
+                    return Err(StoreError::UnsafePath);
+                }
+                cp_dir.remove_file(&name)?;
+            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
+    }
+    Ok(())
+}
+
+pub(crate) fn purge_checkpoints_feedback(
+    db: &mut Connection,
+    control: &Dir,
+    project: &str,
+    cps: &[CheckpointId],
+) -> Result<()> {
+    if cps.is_empty() {
+        return Ok(());
+    }
+    if let Ok(feedback_dir) = tree::child_dir(control, "feedback") {
+        for cp in cps {
+            if let Ok(cp_dir) = tree::child_dir(&feedback_dir, cp.as_str()) {
+                for entry in cp_dir.entries()? {
+                    let entry = entry?;
+                    let meta = cp_dir.symlink_metadata(entry.file_name())?;
+                    tree::plain(&meta)?;
+                    if meta.is_file() {
+                        cp_dir.remove_file(entry.file_name())?;
+                    }
+                }
+                let _ = feedback_dir.remove_dir(cp.as_str());
+            }
+        }
+    }
+    let tx = db.transaction_with_behavior(TransactionBehavior::Immediate)?;
+    let mut removed_any = false;
+    for cp in cps {
+        let n = tx.execute(
+            "DELETE FROM feedback_notes WHERE project_id=?1 AND checkpoint_id=?2",
+            params![project, cp.as_str()],
+        )?;
+        removed_any |= n > 0;
+        tx.execute(
+            "UPDATE projects SET unread_checkpoint_id=NULL WHERE id=?1 AND unread_checkpoint_id=?2",
+            params![project, cp.as_str()],
+        )?;
+    }
+    if removed_any {
+        record(
+            &tx,
+            &ProjectEvent::FeedbackChanged {
+                project_id: project.to_owned(),
+                checkpoint_id: None,
+            },
+        )?;
+    }
+    tx.commit()?;
+    Ok(())
 }

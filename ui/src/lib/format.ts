@@ -59,9 +59,12 @@ function shapeLabel(s: Shape2d, prefix: string): string {
     case "arrow":
       return `${prefix}箭头 (${n2(s.x1)}, ${n2(s.y1)}) → (${n2(s.x2)}, ${n2(s.y2)})`;
     case "pen": {
-      const xs = s.points.map((p) => p[0]);
-      const ys = s.points.map((p) => p[1]);
-      return `${prefix}画笔圈选 中心 (${n2((Math.min(...xs) + Math.max(...xs)) / 2)}, ${n2(
+      const strokes = [s.points, ...(s.strokes ?? [])];
+      const allPts = strokes.flat();
+      const xs = allPts.map((p) => p[0]);
+      const ys = allPts.map((p) => p[1]);
+      const countPart = strokes.length > 1 ? ` (${strokes.length} 笔)` : "";
+      return `${prefix}画笔圈选${countPart} 中心 (${n2((Math.min(...xs) + Math.max(...xs)) / 2)}, ${n2(
         (Math.min(...ys) + Math.max(...ys)) / 2,
       )})`;
     }

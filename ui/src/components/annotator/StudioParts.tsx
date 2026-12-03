@@ -1,5 +1,6 @@
-import { ExternalLink, FolderOpen, Maximize2, Minimize2, Play, Send, X } from "lucide-react";
+import { ExternalLink, FolderOpen, Maximize2, Minimize2, Play, Send, Trash2, X } from "lucide-react";
 import { useState, type ReactNode } from "react";
+import { api } from "../../api/client";
 import { useRefreshProject } from "../../api/queries";
 import { anchorLabel, errorText, itemLocation } from "../../lib/format";
 import { ITEM_KIND_META } from "../../lib/meta";
@@ -131,6 +132,36 @@ export function ComposeBar({ project, cp, item, anns }: StudioProps) {
     }
   }
 
+  async function toggleStatus() {
+    if (!ann || ann.draft || busy) return;
+    const nextStatus = ann.status === "resolved" ? "open" : "resolved";
+    setBusy(true);
+    try {
+      await api.updateFeedbackStatus(project.manifest.project_id, ann.key, nextStatus);
+      refresh(project.manifest.project_id);
+      toast(`批注 #${ann.seq} 已标为${nextStatus === "resolved" ? "已解决" : "待处理"}`);
+    } catch (error) {
+      toast(`更新状态失败：${errorText(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  async function removePersisted() {
+    if (!ann || ann.draft || busy) return;
+    setBusy(true);
+    try {
+      await api.deleteFeedback(project.manifest.project_id, ann.key);
+      useStore.getState().select(null);
+      refresh(project.manifest.project_id);
+      toast(`已删除批注 #${ann.seq}`);
+    } catch (error) {
+      toast(`删除批注失败：${errorText(error)}`);
+    } finally {
+      setBusy(false);
+    }
+  }
+
   return (
     <div className="ann-compose-bar">
       <span className="ann-num-tag mono">#{ann.seq}</span>
@@ -160,9 +191,26 @@ export function ComposeBar({ project, cp, item, anns }: StudioProps) {
       ) : (
         <>
           <span style={{ flex: 1, fontSize: 12, color: "var(--ink)" }}>{ann.note || "（未填写修改要求）"}</span>
-          <span className={`pill ${ann.status === "resolved" ? "ok" : "info"}`}>
+          <button
+            type="button"
+            className={`pill fb-status-btn ${ann.status === "resolved" ? "ok" : "info"}`}
+            style={{ height: 22, padding: "0 7px", fontSize: 11 }}
+            disabled={busy}
+            title={ann.status === "resolved" ? "点击切换为待处理" : "点击标为已解决"}
+            onClick={() => void toggleStatus()}
+          >
             {ann.status === "resolved" ? "已解决" : "待 Agent 处理"}
-          </span>
+          </button>
+          <button
+            type="button"
+            className="icon-btn fb-del-btn"
+            style={{ width: 24, height: 24 }}
+            disabled={busy}
+            title="删除此条批注"
+            onClick={() => void removePersisted()}
+          >
+            <Trash2 className="lu lu-sm" />
+          </button>
         </>
       )}
     </div>

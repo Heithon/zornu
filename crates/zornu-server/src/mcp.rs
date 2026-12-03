@@ -116,19 +116,26 @@ pub async fn execute(state: &AppState, request: ToolCall) -> Result<Value> {
                 })
                 .await?,
         )?,
-        ToolCall::ProjectPush(q) => to_value(
+        ToolCall::ProjectPush(q) => {
             state
                 .with_store(move |s| {
-                    s.push_checkpoint(
+                    let (cp, tl) = s.push_checkpoint_in(
                         Path::new(&q.project_dir),
+                        q.timeline.as_deref(),
                         &q.title,
                         &q.summary,
                         q.items,
                         q.entries,
-                    )
+                    )?;
+                    let mut val = to_value(cp)?;
+                    if let Some(obj) = val.as_object_mut() {
+                        obj.insert("timeline_id".to_owned(), Value::String(tl.id));
+                        obj.insert("timeline_name".to_owned(), Value::String(tl.name));
+                    }
+                    Ok(val)
                 })
-                .await?,
-        )?,
+                .await?
+        }
         ToolCall::PullFeedback(q) => to_value(
             state
                 .with_store(move |s| {

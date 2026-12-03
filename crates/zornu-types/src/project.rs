@@ -126,9 +126,49 @@ impl DeliverableItem {
     }
 }
 
+pub const DEFAULT_TIMELINE_ID: &str = "main";
+pub const DEFAULT_TIMELINE_NAME: &str = "默认时间线";
+
+/// 项目下按具体任务划分的独立阶段时间线。
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, JsonSchema, TS)]
+pub struct ProjectTimeline {
+    /// 时间线稳定标识（如 `"main"` 或 `"tl_..."`）。
+    #[schemars(with = "String", extend("pattern" = SAFE_ID.as_str(), "not" = {"pattern": RESERVED_ID.as_str()}))]
+    #[ts(as = "String")]
+    pub id: String,
+    /// 时间线显示名称（对应具体创作任务）。
+    pub name: String,
+    /// 已完成任务是否归档折叠。
+    #[serde(default)]
+    pub archived: bool,
+}
+
+impl<'de> Deserialize<'de> for ProjectTimeline {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        #[derive(Deserialize)]
+        #[serde(deny_unknown_fields)]
+        struct RawTimeline {
+            #[serde(deserialize_with = "safe_id::deserialize")]
+            id: String,
+            name: String,
+            #[serde(default)]
+            archived: bool,
+        }
+        let raw = RawTimeline::deserialize(deserializer)?;
+        Ok(Self {
+            id: raw.id,
+            name: raw.name,
+            archived: raw.archived,
+        })
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct Checkpoint {
     pub id: CheckpointId,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[ts(optional = nullable)]
+    pub timeline_id: Option<String>,
     #[ts(optional = nullable)]
     pub code: Option<String>,
     pub title: String,
@@ -162,6 +202,9 @@ pub struct ProjectManifest {
     /// 仅在人工点击时触发的外部工程打开或启动入口。
     #[serde(default)]
     pub entries: Vec<ProjectEntry>,
+    /// 按具体任务切分的多条阶段时间线（为空时所有历史节点自动归入默认时间线）。
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timelines: Vec<ProjectTimeline>,
     /// Agent 按阶段提交的多模态成果节点时间轴列表。
     #[serde(default)]
     pub checkpoints: Vec<Checkpoint>,
@@ -184,6 +227,8 @@ impl<'de> Deserialize<'de> for ProjectManifest {
             used_assets: Option<Vec<UsedAsset>>,
             #[serde(default)]
             entries: Vec<ProjectEntry>,
+            #[serde(default)]
+            timelines: Vec<ProjectTimeline>,
             #[serde(default)]
             checkpoints: Vec<Checkpoint>,
         }
@@ -229,6 +274,7 @@ impl<'de> Deserialize<'de> for ProjectManifest {
             summary: file.summary,
             assets,
             entries: file.entries,
+            timelines: file.timelines,
             checkpoints: file.checkpoints,
         })
     }

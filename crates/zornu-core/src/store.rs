@@ -49,6 +49,8 @@ pub enum StoreError {
     UnknownProject,
     #[error("找不到指定的阶段节点或交付物")]
     UnknownDeliverable,
+    #[error("找不到指定的批注")]
+    UnknownFeedback,
     #[error("无效的批注：{0}")]
     InvalidFeedback(&'static str),
     #[error("项目监听失败：{0}")]

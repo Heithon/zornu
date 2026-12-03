@@ -6,8 +6,8 @@ use std::path::Path;
 
 use rusqlite::{Connection, OptionalExtension, Row, Transaction, params};
 use zornu_types::{
-    Checkpoint, CheckpointId, DeliverableItem, ProjectEntry, ProjectEvent, ProjectManifest,
-    ProjectSnapshot, ProjectType,
+    Checkpoint, CheckpointId, DEFAULT_TIMELINE_ID, DEFAULT_TIMELINE_NAME, DeliverableItem,
+    ProjectEntry, ProjectEvent, ProjectManifest, ProjectSnapshot, ProjectTimeline, ProjectType,
 };
 
 use crate::{
@@ -61,9 +61,22 @@ pub(crate) fn head_changed(
                 "UPDATE projects SET unread_checkpoint_id=?2 WHERE id=?1",
                 params![id, head.id.as_str()],
             )?;
+            let tl_id = head
+                .timeline_id
+                .as_deref()
+                .unwrap_or(DEFAULT_TIMELINE_ID)
+                .to_owned();
+            let tl_name = manifest
+                .timelines
+                .iter()
+                .find(|t| t.id == tl_id)
+                .map(|t| t.name.clone())
+                .unwrap_or_else(|| DEFAULT_TIMELINE_NAME.to_owned());
             ProjectEvent::CheckpointPushed {
                 project_id: id.clone(),
                 checkpoint_id: head.id.clone(),
+                timeline_id: Some(tl_id),
+                timeline_name: Some(tl_name),
                 code: head.code.clone(),
                 title: head.title.clone(),
             }
@@ -176,12 +189,114 @@ impl AssetStore {
         items: Vec<DeliverableItem>,
         entries: Option<Vec<ProjectEntry>>,
     ) -> Result<Checkpoint> {
+        let (cp, _) = self.push_checkpoint_in(path, None, title, summary, items, entries)?;
+        Ok(cp)
+    }
+
+    pub fn push_checkpoint_in(
+        &mut self,
+        path: &Path,
+        timeline: Option<&str>,
+        title: &str,
+        summary: &str,
+        items: Vec<DeliverableItem>,
+        entries: Option<Vec<ProjectEntry>>,
+    ) -> Result<(Checkpoint, ProjectTimeline)> {
         let (work, mut doc) = self.project(path)?;
-        // A migrated manifest can contain just the latest historical milestone, e.g. cp_04.
+        let (target_tl, cp_timeline_id) = match timeline.map(str::trim).filter(|s| !s.is_empty()) {
+            Some(raw) => {
+                doc.ensure_legacy_main_timeline()?;
+                if doc.manifest.timelines.is_empty()
+                    && (raw == DEFAULT_TIMELINE_ID || raw == DEFAULT_TIMELINE_NAME)
+                {
+                    let main_tl = ProjectTimeline {
+                        id: DEFAULT_TIMELINE_ID.to_owned(),
+                        name: DEFAULT_TIMELINE_NAME.to_owned(),
+                        archived: false,
+                    };
+                    doc.manifest.timelines.push(main_tl.clone());
+                    doc.sync_timelines()?;
+                    (main_tl, Some(DEFAULT_TIMELINE_ID.to_owned()))
+                } else if let Some(existing) = doc
+                    .manifest
+                    .timelines
+                    .iter_mut()
+                    .find(|t| t.id == raw || t.name.eq_ignore_ascii_case(raw))
+                {
+                    if existing.archived {
+                        existing.archived = false;
+                    }
+                    let matched = existing.clone();
+                    doc.sync_timelines()?;
+                    (matched.clone(), Some(matched.id))
+                } else {
+                    let created = ProjectTimeline {
+                        id: new_id(&self.db, "tl")?,
+                        name: raw.to_owned(),
+                        archived: false,
+                    };
+                    doc.manifest.timelines.push(created.clone());
+                    doc.sync_timelines()?;
+                    (created.clone(), Some(created.id))
+                }
+            }
+            None => {
+                if doc.manifest.timelines.is_empty() {
+                    (
+                        ProjectTimeline {
+                            id: DEFAULT_TIMELINE_ID.to_owned(),
+                            name: DEFAULT_TIMELINE_NAME.to_owned(),
+                            archived: false,
+                        },
+                        None,
+                    )
+                } else {
+                    let latest_active = doc
+                        .manifest
+                        .checkpoints
+                        .first()
+                        .map(|c| c.timeline_id.as_deref().unwrap_or(DEFAULT_TIMELINE_ID))
+                        .and_then(|tid| {
+                            doc.manifest
+                                .timelines
+                                .iter()
+                                .find(|t| t.id == tid && !t.archived)
+                        })
+                        .cloned();
+                    let chosen = latest_active
+                        .or_else(|| doc.manifest.timelines.iter().find(|t| !t.archived).cloned());
+                    if let Some(tl) = chosen {
+                        let id = tl.id.clone();
+                        (tl, Some(id))
+                    } else {
+                        let created = ProjectTimeline {
+                            id: new_id(&self.db, "tl")?,
+                            name: DEFAULT_TIMELINE_NAME.to_owned(),
+                            archived: false,
+                        };
+                        doc.manifest.timelines.push(created.clone());
+                        doc.sync_timelines()?;
+                        (created.clone(), Some(created.id))
+                    }
+                }
+            }
+        };
+
+        // Per-timeline independent #01 numbering; legacy historical numbers on "main" are preserved.
+        let in_target = |c: &Checkpoint| {
+            c.timeline_id.as_deref().unwrap_or(DEFAULT_TIMELINE_ID) == target_tl.id
+        };
+        let tl_count = doc
+            .manifest
+            .checkpoints
+            .iter()
+            .filter(|c| in_target(c))
+            .count() as u64;
         let count = doc
             .manifest
             .checkpoints
             .iter()
+            .filter(|c| in_target(c))
             .filter_map(|c| {
                 c.code
                     .as_deref()
@@ -189,11 +304,13 @@ impl AssetStore {
                     .or_else(|| c.id.as_str().strip_prefix("cp_"))
                     .and_then(|s| s.parse::<u64>().ok())
             })
-            .fold(doc.manifest.checkpoints.len() as u64, u64::max)
+            .fold(tl_count, u64::max)
             .checked_add(1)
             .ok_or(StoreError::ProjectConflict("阶段编号超出上限"))?;
+
         let cp = Checkpoint {
             id: new_id(&self.db, "cp")?.parse()?,
+            timeline_id: cp_timeline_id,
             code: Some(format!("#{count:02}")),
             title: title.to_owned(),
             summary: summary.to_owned(),
@@ -207,7 +324,121 @@ impl AssetStore {
         };
         doc.prepend_checkpoint(cp, entries)?;
         work.save(&mut self.db, &doc, None, &[])?;
-        Ok(doc.manifest.checkpoints.remove(0))
+        Ok((doc.manifest.checkpoints.remove(0), target_tl))
+    }
+
+    pub fn create_timeline(&mut self, path: &Path, name: &str) -> Result<ProjectTimeline> {
+        let trimmed = name.trim();
+        if trimmed.is_empty() {
+            return Err(StoreError::Layout("时间线名称不能为空"));
+        }
+        let (work, mut doc) = self.project(path)?;
+        doc.ensure_legacy_main_timeline()?;
+        if doc
+            .manifest
+            .timelines
+            .iter()
+            .any(|t| t.name.eq_ignore_ascii_case(trimmed))
+        {
+            return Err(StoreError::ProjectConflict("已存在同名时间线"));
+        }
+        let created = ProjectTimeline {
+            id: new_id(&self.db, "tl")?,
+            name: trimmed.to_owned(),
+            archived: false,
+        };
+        doc.manifest.timelines.push(created.clone());
+        doc.sync_timelines()?;
+        work.save(&mut self.db, &doc, None, &[])?;
+        Ok(created)
+    }
+
+    pub fn update_timeline(
+        &mut self,
+        path: &Path,
+        timeline_id: &str,
+        name: Option<&str>,
+        archived: Option<bool>,
+    ) -> Result<ProjectTimeline> {
+        let (work, mut doc) = self.project(path)?;
+        if timeline_id == DEFAULT_TIMELINE_ID
+            && !doc
+                .manifest
+                .timelines
+                .iter()
+                .any(|t| t.id == DEFAULT_TIMELINE_ID)
+        {
+            doc.manifest.timelines.insert(
+                0,
+                ProjectTimeline {
+                    id: DEFAULT_TIMELINE_ID.to_owned(),
+                    name: DEFAULT_TIMELINE_NAME.to_owned(),
+                    archived: false,
+                },
+            );
+        }
+        let idx = doc
+            .manifest
+            .timelines
+            .iter()
+            .position(|t| t.id == timeline_id)
+            .ok_or(StoreError::UnknownDeliverable)?;
+        if let Some(raw_name) = name {
+            let trimmed = raw_name.trim();
+            if trimmed.is_empty() {
+                return Err(StoreError::Layout("时间线名称不能为空"));
+            }
+            if doc
+                .manifest
+                .timelines
+                .iter()
+                .enumerate()
+                .any(|(i, t)| i != idx && t.name.eq_ignore_ascii_case(trimmed))
+            {
+                return Err(StoreError::ProjectConflict("已存在同名时间线"));
+            }
+            doc.manifest.timelines[idx].name = trimmed.to_owned();
+        }
+        if let Some(arch) = archived {
+            doc.manifest.timelines[idx].archived = arch;
+        }
+        let updated = doc.manifest.timelines[idx].clone();
+        doc.sync_timelines()?;
+        work.save(&mut self.db, &doc, None, &[])?;
+        Ok(updated)
+    }
+
+    pub fn delete_timeline(&mut self, path: &Path, timeline_id: &str) -> Result<()> {
+        let (work, mut doc) = self.project(path)?;
+        doc.ensure_legacy_main_timeline()?;
+        let idx = doc
+            .manifest
+            .timelines
+            .iter()
+            .position(|t| t.id == timeline_id)
+            .ok_or(StoreError::UnknownDeliverable)?;
+        let removed_cps: Vec<CheckpointId> = doc
+            .manifest
+            .checkpoints
+            .iter()
+            .filter(|c| c.timeline_id.as_deref().unwrap_or(DEFAULT_TIMELINE_ID) == timeline_id)
+            .map(|c| c.id.clone())
+            .collect();
+        doc.manifest.timelines.remove(idx);
+        doc.manifest
+            .checkpoints
+            .retain(|c| c.timeline_id.as_deref().unwrap_or(DEFAULT_TIMELINE_ID) != timeline_id);
+        doc.sync_timelines()?;
+        doc.sync_checkpoints()?;
+        crate::feedback::recover(&mut self.db, &work, &doc.manifest.project_id)?;
+        work.save(&mut self.db, &doc, None, &[])?;
+        crate::feedback::purge_checkpoints_feedback(
+            &mut self.db,
+            &work.control,
+            &doc.manifest.project_id,
+            &removed_cps,
+        )?;
+        Ok(())
     }
 
     /// 切入旧节点时保留其后收到的更新。

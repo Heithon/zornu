@@ -53,7 +53,7 @@ const TOOLS: [Tool; 9] = [
     },
     Tool {
         name: "zornu_project_push",
-        description: "向项目推送阶段成果，可同时登记显式启动入口。",
+        description: "根据当前任务选择已有时间线或按新任务名创建独立时间线并推送阶段成果，推送后须明确告知用户所推送的时间线名称。",
         schema: object_schema::<ProjectPushRequest>,
     },
     Tool {

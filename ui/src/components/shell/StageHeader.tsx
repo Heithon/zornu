@@ -1,11 +1,12 @@
-import { ChevronDown, ExternalLink, FolderOpen, Play, Plus, Search, Send, Square } from "lucide-react";
+import { Archive, ChevronDown, ExternalLink, FolderOpen, GitBranch, Play, Plus, Search, Send, Square } from "lucide-react";
 import { useEffect, useState } from "react";
 import { ApiError, api } from "../../api/client";
-import { useFeedback, useProject, useRefreshProject, useStats } from "../../api/queries";
+import { useRefreshProject, useStats } from "../../api/queries";
 import { cpCode, errorText } from "../../lib/format";
 import { ROLE_META, toFilters, type Cond } from "../../lib/meta";
 import { useStore } from "../../store";
 import type { AssetRole, ProjectEntry, ProjectSnapshot, SearchRequest } from "../../types/generated";
+import { cpTimelineId, timelinesFor, useBoard } from "../board";
 import { copyText } from "../common";
 
 export async function revealProjectTarget(projectId: string, label: string, relPath?: string | null) {
@@ -124,14 +125,11 @@ export function useEntryAction() {
 }
 
 function ProjectHeader() {
-  const projectId = useStore((s) => s.projectId);
-  const cpId = useStore((s) => s.cpId);
-  const drafts = useStore((s) => s.drafts);
-  const { openModal, selectCheckpoint } = useStore.getState();
-  const project = useProject(projectId).data;
-  const notes = useFeedback(projectId).data ?? [];
+  const board = useBoard();
+  const { openModal, selectCheckpoint, selectTimeline } = useStore.getState();
   const { running, trigger } = useEntryAction();
   const [menuOpen, setMenuOpen] = useState(false);
+  const projectId = board?.project.manifest.project_id ?? null;
 
   useEffect(() => {
     setMenuOpen(false);
@@ -151,21 +149,21 @@ function ProjectHeader() {
     };
   }, [menuOpen]);
 
-  if (!project) {
+  if (!board) {
     return (
       <div className="header-left">
         <h1 className="view-title">加载项目…</h1>
       </div>
     );
   }
-  const cps = project.manifest.checkpoints;
-  const latest = cps[0];
-  const active = cps.find((c) => c.id === cpId) ?? latest;
+  const { project, timelines, timeline, cps, cp: active, anns } = board;
+  const allCps = project.manifest.checkpoints;
   const unread = project.unread_checkpoint_id;
-  const unreadCp = cps.find((c) => c.id === unread);
-  const openCount =
-    notes.filter((n) => n.checkpoint_id === active?.id && n.status === "open").length +
-    drafts.filter((d) => d.projectId === project.manifest.project_id && d.cpId === active?.id).length;
+  const unreadCp = allCps.find((c) => c.id === unread);
+  const unreadTlId = unreadCp ? cpTimelineId(unreadCp) : null;
+  const unreadTl = unreadTlId ? timelinesFor(project.manifest).find((t) => t.id === unreadTlId) : undefined;
+  const unreadTlCps = unreadTlId ? allCps.filter((c) => cpTimelineId(c) === unreadTlId) : [];
+  const openCount = anns.filter((a) => a.status !== "resolved").length;
   const entries = project.manifest.entries;
   const runningCount = entries.filter((e) => running[entryKey(project.manifest.project_id, e.id)] === true).length;
 
@@ -175,6 +173,16 @@ function ProjectHeader() {
         <h1 className="view-title" title={project.manifest.name}>
           {project.manifest.name}
         </h1>
+        {(timelines.length > 1 || timeline.id !== "main" || timeline.name !== "默认时间线" || timeline.archived) && (
+          <span
+            className={`pill ${timeline.archived ? "warn" : "neutral"}`}
+            style={{ flexShrink: 0 }}
+            title={`当前时间线：${timeline.name}${timeline.archived ? "（已归档）" : ""}`}
+          >
+            {timeline.archived ? <Archive className="lu-xs" /> : <GitBranch className="lu-xs" />}
+            <span>{timeline.name}</span>
+          </span>
+        )}
         <span className="view-count mono header-path-sub" title={`${project.workspace_dir}/zornu.json`}>
           {project.workspace_dir}/zornu.json
         </span>
@@ -183,10 +191,24 @@ function ProjectHeader() {
             目录离线
           </span>
         )}
-        {unreadCp && active && unreadCp.id !== active.id && (
-          <button type="button" className="live-push-banner" style={{ flexShrink: 0 }} onClick={() => selectCheckpoint(null)}>
+        {unreadCp && unreadCp.id !== active?.id && (
+          <button
+            type="button"
+            className="live-push-banner"
+            style={{ flexShrink: 0 }}
+            onClick={() => {
+              if (unreadTlId && unreadTlId !== timeline.id) {
+                selectTimeline(project.manifest.project_id, unreadTlId);
+              } else {
+                selectCheckpoint(null);
+              }
+            }}
+          >
             <span className="dot pulse" style={{ background: "var(--brand)" }} />
-            <span>Agent 已推送新节点 {cpCode(unreadCp, cps)} · 点击查看</span>
+            <span>
+              Agent 已推送 {cpCode(unreadCp, unreadTlCps.length ? unreadTlCps : cps)}
+              {unreadTl ? ` 至「${unreadTl.name}」` : ""} · 点击查看
+            </span>
           </button>
         )}
       </div>

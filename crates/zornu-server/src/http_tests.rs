@@ -655,6 +655,196 @@ async fn guards_entry_launch_toctou_feedback_seq_update_setting_and_media_probe(
 }
 
 #[tokio::test]
+async fn edits_feedback_status_and_deletes_note_with_snapshots() {
+    let temp = tempdir().unwrap();
+    let state = AppState::local(temp.path().join("home")).unwrap();
+    let (addr, service) = host(state).await;
+    let client = reqwest::Client::builder().no_proxy().build().unwrap();
+    let base = format!("http://{addr}/api");
+
+    let project = temp.path().join("film-fb");
+    fs::create_dir_all(&project).unwrap();
+    fs::write(project.join("frame.png"), b"\x89PNG\r\n\x1a\nframe").unwrap();
+    let indexed: zornu_types::ProjectSnapshot = client
+        .post(format!("{base}/projects"))
+        .json(&serde_json::json!({
+            "project_dir": project,
+            "name": "Feedback Edit Delete Test",
+            "project_type": "video"
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let project_id = indexed.manifest.project_id;
+    let cp: zornu_types::Checkpoint = client
+        .post(format!("{base}/projects/{project_id}/checkpoints"))
+        .json(&serde_json::json!({
+            "title": "CP1",
+            "summary": "test",
+            "items": [{ "kind": "image", "id": "img1", "title": "Frame", "path": "frame.png" }]
+        }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    let cp_id = cp.id;
+
+    let png = b"\x89PNG\r\n\x1a\nfixture";
+    let anchor_bytes = br#"{"kind":"spatial2d","shape":{"tool":"pin","x":0.5,"y":0.5}}"#;
+    let (ok_ct, ok_body) = multipart_body(&[
+        ("item_id", None, b"img1"),
+        ("anchor_json", None, anchor_bytes),
+        ("note", None, b"first note"),
+        ("expected_seq", None, b"1"),
+        ("raw.png", Some("raw.png"), png),
+        ("marked.png", Some("marked.png"), png),
+    ]);
+    let created = client
+        .post(format!(
+            "{base}/projects/{project_id}/checkpoints/{cp_id}/feedback"
+        ))
+        .header("content-type", ok_ct)
+        .body(ok_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(created.status(), StatusCode::CREATED);
+    let note: zornu_types::FeedbackNote = created.json().await.unwrap();
+    assert_eq!(note.seq_num, 1);
+    assert!(
+        project
+            .join(format!(".zornu/feedback/{cp_id}/ann_1_raw.png"))
+            .exists()
+    );
+    assert!(
+        project
+            .join(format!(".zornu/feedback/{cp_id}/ann_1_marked.png"))
+            .exists()
+    );
+
+    // Toggle individual feedback status: open -> resolved -> open.
+    let patched_resolved: zornu_types::FeedbackNote = client
+        .patch(format!("{base}/projects/{project_id}/feedback/{}", note.id))
+        .json(&serde_json::json!({ "status": "resolved" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(
+        patched_resolved.status,
+        zornu_types::FeedbackStatus::Resolved
+    );
+
+    let patched_reopen: zornu_types::FeedbackNote = client
+        .patch(format!("{base}/projects/{project_id}/feedback/{}", note.id))
+        .json(&serde_json::json!({ "status": "open" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(patched_reopen.status, zornu_types::FeedbackStatus::Open);
+
+    // Checkpoint-level batch status toggle: resolved -> open.
+    let batch_resolved: Vec<zornu_types::FeedbackNote> = client
+        .post(format!(
+            "{base}/projects/{project_id}/checkpoints/{cp_id}/feedback-status"
+        ))
+        .json(&serde_json::json!({ "status": "resolved" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(batch_resolved.len(), 1);
+    assert_eq!(
+        batch_resolved[0].status,
+        zornu_types::FeedbackStatus::Resolved
+    );
+
+    let batch_reopen: Vec<zornu_types::FeedbackNote> = client
+        .post(format!(
+            "{base}/projects/{project_id}/checkpoints/{cp_id}/feedback-status"
+        ))
+        .json(&serde_json::json!({ "status": "open" }))
+        .send()
+        .await
+        .unwrap()
+        .error_for_status()
+        .unwrap()
+        .json()
+        .await
+        .unwrap();
+    assert_eq!(batch_reopen[0].status, zornu_types::FeedbackStatus::Open);
+
+    // Delete feedback note removes DB row and dual snapshot PNGs so #1 can be cleanly reused.
+    let deleted = client
+        .delete(format!("{base}/projects/{project_id}/feedback/{}", note.id))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted.status(), StatusCode::NO_CONTENT);
+    assert!(
+        !project
+            .join(format!(".zornu/feedback/{cp_id}/ann_1_raw.png"))
+            .exists()
+    );
+    assert!(
+        !project
+            .join(format!(".zornu/feedback/{cp_id}/ann_1_marked.png"))
+            .exists()
+    );
+    let deleted_again = client
+        .delete(format!("{base}/projects/{project_id}/feedback/{}", note.id))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(deleted_again.status(), StatusCode::NOT_FOUND);
+
+    let (re_ct, re_body) = multipart_body(&[
+        ("item_id", None, b"img1"),
+        ("anchor_json", None, anchor_bytes),
+        ("note", None, b"recreated after delete"),
+        ("expected_seq", None, b"1"),
+        ("raw.png", Some("raw.png"), png),
+        ("marked.png", Some("marked.png"), png),
+    ]);
+    let recreated = client
+        .post(format!(
+            "{base}/projects/{project_id}/checkpoints/{cp_id}/feedback"
+        ))
+        .header("content-type", re_ct)
+        .body(re_body)
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(recreated.status(), StatusCode::CREATED);
+    let recreated_note: zornu_types::FeedbackNote = recreated.json().await.unwrap();
+    assert_eq!(recreated_note.seq_num, 1);
+
+    service.abort();
+}
+
+#[tokio::test]
 async fn serves_distinct_asset_cover_previews_stats_and_raw_file_onboarding() {
     let temp = tempdir().unwrap();
     let state = AppState::local(temp.path().join("home")).unwrap();

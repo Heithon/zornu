@@ -6,7 +6,7 @@ use ts_rs::TS;
 
 use crate::{
     AssetForm, AssetRole, AssetUid, Auth, Category, CheckpointId, ControlledTag, DeliverableItem,
-    Driver, Modality, ProjectEntry, SafeRelPath, SpatialProfile,
+    Driver, FeedbackStatus, Modality, ProjectEntry, SafeRelPath, SpatialProfile,
 };
 
 /// 从本机选择一份自包含分享归档导入资产库。
@@ -29,11 +29,31 @@ pub struct StageAssetRequest {
 #[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
 #[serde(deny_unknown_fields)]
 pub struct CheckpointRequest {
+    /// 目标时间线 ID 或任务时间线名称；不存在时自动新建同名时间线。
+    #[ts(optional = nullable)]
+    pub timeline: Option<String>,
     pub title: String,
     pub summary: String,
     pub items: Vec<DeliverableItem>,
     #[ts(optional = nullable)]
     pub entries: Option<Vec<ProjectEntry>>,
+}
+
+/// 在项目下新建一条任务时间线。
+#[derive(Debug, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct CreateTimelineRequest {
+    pub name: String,
+}
+
+/// 重命名或归档/恢复一条任务时间线。
+#[derive(Debug, Default, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateTimelineRequest {
+    #[ts(optional = nullable)]
+    pub name: Option<String>,
+    #[ts(optional = nullable)]
+    pub archived: Option<bool>,
 }
 
 /// 拉取或批量解决一个项目的批注。
@@ -45,6 +65,13 @@ pub struct FeedbackQuery {
     #[serde(default)]
     #[ts(as = "Option<_>", optional)]
     pub mark_resolved: bool,
+}
+
+/// 修改已提交批注的解决状态（单条或按阶段节点批量更新）。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema, TS)]
+#[serde(deny_unknown_fields)]
+pub struct UpdateFeedbackStatusRequest {
+    pub status: FeedbackStatus,
 }
 
 /// SSE 的本机填写页路径；密钥由用户直接提交给该页。

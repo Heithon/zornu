@@ -55,6 +55,13 @@
     "summary": {
       "description": "项目目标与当前内容的一句话摘要。",
       "type": "string"
+    },
+    "timelines": {
+      "description": "按具体任务切分的多条阶段时间线（为空时所有历史节点自动归入默认时间线）。",
+      "type": "array",
+      "items": {
+        "$ref": "#/$defs/ProjectTimeline"
+      }
     }
   },
   "required": [
@@ -99,6 +106,12 @@
         },
         "summary": {
           "type": "string"
+        },
+        "timeline_id": {
+          "type": [
+            "string",
+            "null"
+          ]
         },
         "title": {
           "type": "string"
@@ -401,6 +414,33 @@
             "command"
           ]
         }
+      ]
+    },
+    "ProjectTimeline": {
+      "description": "项目下按具体任务划分的独立阶段时间线。",
+      "type": "object",
+      "properties": {
+        "archived": {
+          "description": "已完成任务是否归档折叠。",
+          "type": "boolean",
+          "default": false
+        },
+        "id": {
+          "description": "时间线稳定标识（如 `\"main\"` 或 `\"tl_...\"`）。",
+          "type": "string",
+          "not": {
+            "pattern": "^(?:[Cc][Oo][Nn](?:[Ii][Nn]\\$|[Oo][Uu][Tt]\\$)?|[Pp][Rr][Nn]|[Aa][Uu][Xx]|[Nn][Uu][Ll]|(?:[Cc][Oo][Mm]|[Ll][Pp][Tt])[1-9¹²³])(?:[.@]|$)"
+          },
+          "pattern": "^[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000](?:[^@/\\\\<>:\"|?*\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000]*[^@/\\\\<>:\"|?*.\\x00-\\x20\\x7F-\\u00A0\\u1680\\u2000-\\u200A\\u2028\\u2029\\u202F\\u205F\\u3000])?$"
+        },
+        "name": {
+          "description": "时间线显示名称（对应具体创作任务）。",
+          "type": "string"
+        }
+      },
+      "required": [
+        "id",
+        "name"
       ]
     },
     "ProjectType": {

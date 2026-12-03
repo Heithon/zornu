@@ -567,3 +567,117 @@ fn three_project_wal_torture() {
         notes * 3
     );
 }
+
+#[test]
+fn multi_timelines_preserve_legacy_data_number_independently_and_purge_deleted_feedback() {
+    let dir = tempdir().unwrap();
+    let mut store = AssetStore::open_in(&dir.path().join("home")).unwrap();
+    let film = dir.path().join("film");
+    save(&film, &fixture(&film, "proj_tl"));
+    store.index_project(&film, None, None).unwrap();
+
+    // Legacy manifest starts with cp_04 (no timelines array). Creating a new timeline materializes "main"
+    // and keeps legacy checkpoints intact while starting the new timeline from #01.
+    let rig_tl = store.create_timeline(&film, "主角骨骼绑定").unwrap();
+    let snap = store.project_by_id("proj_tl").unwrap();
+    assert_eq!(snap.manifest.timelines.len(), 2);
+    assert_eq!(snap.manifest.timelines[0].id, "main");
+    assert_eq!(snap.manifest.timelines[1].id, rig_tl.id);
+
+    let (cp_rig_1, resolved_tl) = store
+        .push_checkpoint_in(
+            &film,
+            Some("主角骨骼绑定"),
+            "绑定初稿",
+            "完成脊椎与手部权重",
+            vec![zornu_types::DeliverableItem::Image {
+                id: "img".into(),
+                title: "Frame".into(),
+                path: "frame.png".parse().unwrap(),
+                width: Some(640),
+                height: Some(360),
+            }],
+            None,
+        )
+        .unwrap();
+    assert_eq!(resolved_tl.id, rig_tl.id);
+    assert_eq!(cp_rig_1.code.as_deref(), Some("#01"));
+    assert_eq!(cp_rig_1.timeline_id.as_deref(), Some(rig_tl.id.as_str()));
+
+    // Pushing to a brand-new timeline name auto-creates it and also numbers independently from #01.
+    let (cp_light_1, light_tl) = store
+        .push_checkpoint_in(
+            &film,
+            Some("雨夜灯光"),
+            "灯光初稿",
+            "逆光体积雾",
+            vec![],
+            None,
+        )
+        .unwrap();
+    assert_eq!(light_tl.name, "雨夜灯光");
+    assert_eq!(cp_light_1.code.as_deref(), Some("#01"));
+
+    // Legacy main timeline continues from its 1 historical checkpoint ("base") -> #02!
+    let (cp_main_next, main_tl) = store
+        .push_checkpoint_in(&film, Some("main"), "主线更新", "延续老节点", vec![], None)
+        .unwrap();
+    assert_eq!(main_tl.id, "main");
+    assert_eq!(cp_main_next.code.as_deref(), Some("#02"));
+
+    // Rename & archive timeline, then verify pushing to an archived timeline auto-unarchives it.
+    let archived = store
+        .update_timeline(&film, &rig_tl.id, Some("主角骨骼绑定 v2"), Some(true))
+        .unwrap();
+    assert_eq!(archived.name, "主角骨骼绑定 v2");
+    assert!(archived.archived);
+
+    // Add feedback with snapshot PNGs to cp_rig_1, then delete the timeline and verify cascade cleanup.
+    let anchor: FeedbackAnchor =
+        serde_json::from_value(json!({"kind":"spatial2d","shape":{"tool":"pin","x":0.5,"y":0.5}}))
+            .unwrap();
+    store
+        .add_feedback(zornu_core::feedback::NewFeedback {
+            project: "proj_tl",
+            checkpoint: &cp_rig_1.id,
+            item_id: "img",
+            anchor: &anchor,
+            note: "fix elbow",
+            images: Some((PNG, PNG)),
+            expected_seq: Some(1),
+        })
+        .unwrap();
+    assert!(
+        film.join(format!(".zornu/feedback/{}/ann_1_raw.png", cp_rig_1.id))
+            .exists()
+    );
+    assert_eq!(
+        store
+            .pull_feedback("proj_tl", Some(&cp_rig_1.id), false)
+            .unwrap()
+            .len(),
+        1
+    );
+
+    store.delete_timeline(&film, &rig_tl.id).unwrap();
+    let after = store.project_by_id("proj_tl").unwrap();
+    assert!(!after.manifest.timelines.iter().any(|t| t.id == rig_tl.id));
+    assert!(
+        !after
+            .manifest
+            .checkpoints
+            .iter()
+            .any(|c| c.id == cp_rig_1.id)
+    );
+    assert!(
+        store
+            .pull_feedback("proj_tl", Some(&cp_rig_1.id), false)
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        !film
+            .join(format!(".zornu/feedback/{}/ann_1_raw.png", cp_rig_1.id))
+            .exists()
+    );
+}

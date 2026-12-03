@@ -53,7 +53,11 @@ interface Store {
   theme: "light" | "dark";
   view: View;
   projectId: string | null;
-  /** null 表示跟随最新阶段节点。 */
+  /** 当前选中的任务时间线 ID；null 时自动落入该项目上次停留或最近活跃的时间线。 */
+  timelineId: string | null;
+  lastTimelineByProject: Record<string, string>;
+  expandedProjects: Record<string, boolean>;
+  /** null 表示跟随当前时间线最新阶段节点。 */
   cpId: string | null;
   itemId: string | null;
   rightTab: "timeline" | "assets";
@@ -67,6 +71,7 @@ interface Store {
   matchMode: MatchMode;
   layout: "grid" | "list";
   scale: number;
+  cpScale: number;
   selectedUid: string | null;
   coverRev: number;
   inspTab: "spec" | "guide";
@@ -83,12 +88,15 @@ interface Store {
 
   toggleTheme: () => void;
   openAssets: () => void;
-  openProject: (id: string, cpId?: string | null, tab?: "timeline" | "assets") => void;
+  openProject: (id: string, cpId?: string | null, tab?: "timeline" | "assets", timelineId?: string | null) => void;
+  selectTimeline: (projectId: string, timelineId: string, cpId?: string | null) => void;
+  toggleProjectExpand: (projectId: string) => void;
   selectCheckpoint: (cpId: string | null) => void;
   selectItem: (itemId: string, tool?: AnnTool) => void;
   setTool: (tool: AnnTool) => void;
   select: (key: string | null) => void;
   addDraft: (draft: Omit<Draft, "key" | "note">) => void;
+  undoDraftStroke: (key: string) => void;
   updateDraft: (key: string, note: string) => void;
   removeDraft: (key: string) => void;
   clearDrafts: (projectId: string, cpId: string) => void;
@@ -105,6 +113,7 @@ interface Store {
   toggleMatchMode: () => void;
   setLayout: (layout: "grid" | "list") => void;
   setScale: (scale: number) => void;
+  setCpScale: (scale: number) => void;
   pickAsset: (uid: string | null) => void;
   openAssetDetail: (uid: string) => void;
   bumpCoverRev: () => void;
@@ -129,13 +138,56 @@ let toastSeq = 0;
 let draftSeq = 0;
 
 const initialTheme = (): "light" | "dark" => (localStorage.getItem("zornu-theme") === "dark" ? "dark" : "light");
+const initialCpScale = (): number => {
+  const n = Number(localStorage.getItem("zornu-cp-scale"));
+  return Number.isInteger(n) && n >= 1 && n <= 5 ? n : 3;
+};
+const initialLastTimelines = (): Record<string, string> => {
+  try {
+    const raw = localStorage.getItem("zornu-project-timelines");
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      return Object.fromEntries(
+        Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string"),
+      );
+    }
+  } catch {
+    // Ignore corrupted local preference
+  }
+  return {};
+};
 
 export const captureKey = (projectId: string, cpId: string, itemId: string) => `${projectId}/${cpId}/${itemId}`;
+
+function isSamePenDraftTarget(existing: Draft, incoming: Omit<Draft, "key" | "note">): boolean {
+  if (
+    existing.projectId !== incoming.projectId ||
+    existing.cpId !== incoming.cpId ||
+    existing.itemId !== incoming.itemId
+  ) {
+    return false;
+  }
+  if (existing.anchor.kind !== "spatial2d" || incoming.anchor.kind !== "spatial2d") return false;
+  if (existing.anchor.shape.tool !== "pen" || incoming.anchor.shape.tool !== "pen") return false;
+  if (incoming.captureBlob !== undefined && existing.captureBlob !== incoming.captureBlob) return false;
+  const vfA = existing.anchor.video_frame;
+  const vfB = incoming.anchor.video_frame;
+  if (!vfA && !vfB) return true;
+  if (!vfA || !vfB) return false;
+  if (vfA.frame != null && vfB.frame != null) {
+    return vfA.frame === vfB.frame;
+  }
+  return Math.abs(vfA.time_sec - vfB.time_sec) < 0.02;
+}
 
 export const useStore = create<Store>()((set, get) => ({
   theme: initialTheme(),
   view: "assets",
   projectId: null,
+  timelineId: null,
+  lastTimelineByProject: initialLastTimelines(),
+  expandedProjects: {},
   cpId: null,
   itemId: null,
   rightTab: "timeline",
@@ -149,6 +201,7 @@ export const useStore = create<Store>()((set, get) => ({
   matchMode: "all",
   layout: "grid",
   scale: 3,
+  cpScale: initialCpScale(),
   selectedUid: null,
   coverRev: 0,
   inspTab: "guide",
@@ -169,27 +222,133 @@ export const useStore = create<Store>()((set, get) => ({
     set({ theme });
   },
   openAssets: () => set({ view: "assets", picker: null, filterPop: null, studioFullscreen: false }),
-  openProject: (id, cpId = null, tab) =>
+  openProject: (id, cpId = null, tab, timelineId) =>
+    set((s) => {
+      const nextTimeline = timelineId !== undefined ? timelineId : (s.lastTimelineByProject[id] ?? null);
+      const nextMap =
+        nextTimeline !== null ? { ...s.lastTimelineByProject, [id]: nextTimeline } : s.lastTimelineByProject;
+      if (nextTimeline !== null) {
+        localStorage.setItem("zornu-project-timelines", JSON.stringify(nextMap));
+      }
+      return {
+        view: "project",
+        projectId: id,
+        timelineId: nextTimeline,
+        lastTimelineByProject: nextMap,
+        expandedProjects: { ...s.expandedProjects, [id]: true },
+        cpId,
+        itemId: null,
+        tool: "browse",
+        selected: null,
+        picker: null,
+        filterPop: null,
+        studioFullscreen: false,
+        rightTab: tab ?? s.rightTab,
+      };
+    }),
+  selectTimeline: (projectId, timelineId, cpId = null) =>
+    set((s) => {
+      const nextMap = { ...s.lastTimelineByProject, [projectId]: timelineId };
+      localStorage.setItem("zornu-project-timelines", JSON.stringify(nextMap));
+      return {
+        view: "project",
+        projectId,
+        timelineId,
+        lastTimelineByProject: nextMap,
+        expandedProjects: { ...s.expandedProjects, [projectId]: true },
+        cpId,
+        itemId: null,
+        tool: "browse",
+        selected: null,
+        picker: null,
+        filterPop: null,
+        studioFullscreen: false,
+        rightTab: "timeline",
+      };
+    }),
+  toggleProjectExpand: (projectId) =>
     set((s) => ({
-      view: "project",
-      projectId: id,
-      cpId,
-      itemId: null,
-      tool: "browse",
-      selected: null,
-      picker: null,
-      filterPop: null,
-      studioFullscreen: false,
-      rightTab: tab ?? s.rightTab,
+      expandedProjects: {
+        ...s.expandedProjects,
+        [projectId]: !(s.expandedProjects[projectId] ?? s.projectId === projectId),
+      },
     })),
   selectCheckpoint: (cpId) => set({ cpId, itemId: null, tool: "browse", selected: null }),
   selectItem: (itemId, tool = "browse") => set({ itemId, tool, selected: null }),
   setTool: (tool) => set({ tool }),
   select: (selected) => set({ selected }),
   addDraft: (draft) => {
-    const key = `draft-${++draftSeq}`;
-    set((s) => ({ drafts: [...s.drafts, { ...draft, key, note: "" }], selected: key }));
+    set((s) => {
+      if (draft.anchor.kind === "spatial2d" && draft.anchor.shape.tool === "pen") {
+        const incomingPen = draft.anchor.shape;
+        let matchIdx = -1;
+        for (let i = s.drafts.length - 1; i >= 0; i--) {
+          if (isSamePenDraftTarget(s.drafts[i]!, draft)) {
+            matchIdx = i;
+            break;
+          }
+        }
+        if (matchIdx >= 0) {
+          const target = s.drafts[matchIdx]!;
+          if (target.anchor.kind === "spatial2d" && target.anchor.shape.tool === "pen") {
+            const nextStrokes = [
+              ...(target.anchor.shape.strokes ?? []),
+              incomingPen.points,
+              ...(incomingPen.strokes ?? []),
+            ];
+            const updated: Draft = {
+              ...target,
+              anchor: {
+                ...target.anchor,
+                shape: {
+                  tool: "pen",
+                  points: target.anchor.shape.points,
+                  strokes: nextStrokes,
+                },
+              },
+            };
+            const drafts = [...s.drafts];
+            drafts[matchIdx] = updated;
+            return { drafts, selected: target.key };
+          }
+        }
+      }
+      const key = `draft-${++draftSeq}`;
+      return { drafts: [...s.drafts, { ...draft, key, note: "" }], selected: key };
+    });
   },
+  undoDraftStroke: (key) =>
+    set((s) => {
+      const hit = s.drafts.find((d) => d.key === key);
+      if (!hit) return {};
+      if (hit.anchor.kind === "spatial2d" && hit.anchor.shape.tool === "pen") {
+        const extra = hit.anchor.shape.strokes ?? [];
+        if (extra.length > 0) {
+          const nextExtra = extra.slice(0, -1);
+          return {
+            drafts: s.drafts.map((d) =>
+              d.key === key && d.anchor.kind === "spatial2d" && d.anchor.shape.tool === "pen"
+                ? {
+                    ...d,
+                    anchor: {
+                      ...d.anchor,
+                      shape: {
+                        tool: "pen",
+                        points: d.anchor.shape.points,
+                        ...(nextExtra.length > 0 ? { strokes: nextExtra } : {}),
+                      },
+                    },
+                  }
+                : d,
+            ),
+          };
+        }
+      }
+      return {
+        drafts: s.drafts.filter((d) => d.key !== key),
+        selected: s.selected === key ? null : s.selected,
+      };
+    }),
   updateDraft: (key, note) => set((s) => ({ drafts: s.drafts.map((d) => (d.key === key ? { ...d, note } : d)) })),
   removeDraft: (key) =>
     set((s) => ({ drafts: s.drafts.filter((d) => d.key !== key), selected: s.selected === key ? null : s.selected })),
@@ -251,6 +410,11 @@ export const useStore = create<Store>()((set, get) => ({
   toggleMatchMode: () => set((s) => ({ matchMode: s.matchMode === "all" ? "any" : "all" })),
   setLayout: (layout) => set({ layout }),
   setScale: (scale) => set({ scale: Math.max(1, Math.min(5, scale)) }),
+  setCpScale: (scale) => {
+    const cpScale = Math.max(1, Math.min(5, scale));
+    localStorage.setItem("zornu-cp-scale", String(cpScale));
+    set({ cpScale });
+  },
   pickAsset: (selectedUid) => set((s) => (s.selectedUid === selectedUid ? {} : { selectedUid, vpMode: null })),
   openAssetDetail: (selectedUid) =>
     set({ selectedUid, modal: "asset", vpMode: null, picker: null, filterPop: null }),

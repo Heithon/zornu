@@ -30,7 +30,8 @@ description: >-
      "project_type": "video"
    }
    ```
-   优先检查返回结果中的两项状态：
+   优先检查返回结果中的三项状态：
+   - `manifest.timelines` 中已有的任务时间线列表（含 `id`、`name`、`archived`），明确当前任务应归入哪条既有时间线还是新开一条独立任务时间线；
    - `manifest.assets` 中是否存在创作者在网页工作台预先选入的 `"state": "pending"` 待复制资产；
    - `asset_statuses` 中已复制资产的 `drift_status`（`clean` / `modified` / `missing`）。
 
@@ -91,13 +92,14 @@ description: >-
 
 ---
 
-### 第 3 步：主动推送阶段看板节点（`zornu_project_push`）
+### 第 3 步：按任务选择时间线并推送阶段看板节点（`zornu_project_push`）
 
-阶段产物就绪后，立即调用 `zornu_project_push` 追加新的 `Checkpoint` 节点（ZORNU 服务会通过 SSE 实时通知浏览器刷新时间轴与看板）：
+阶段产物就绪后，根据当前具体任务理解选择目标时间线（匹配 `manifest.timelines` 中对应任务的 `id`/`name`，或为新任务直接传入简洁明确的新时间线名称如 `"第 2 镜追逐灯光"`，系统会自动新建并从 `#01` 独立编号），调用 `zornu_project_push` 追加 `Checkpoint` 节点，**并在回复中明确告知创作者本次成果推送到了哪一条时间线（`timeline_name`）及阶段编号（`code`）**：
 
 ```json
 {
   "project_dir": "D:/Projects/rain-chase-film",
+  "timeline": "第 2 镜追逐灯光",
   "title": "第 2 镜 · 侧滑轨迹与雨夜灯光初稿",
   "summary": "完成双足机器人闪避动作、轿车入弯侧滑水花关键帧及 132 BPM 合成器配乐初混。",
   "items": [

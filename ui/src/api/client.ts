@@ -14,6 +14,7 @@ import type {
   DesktopSettingsPatch,
   EntryReceipt,
   FeedbackNote,
+  FeedbackStatus,
   ImportReport,
   LaunchEntryRequest,
   MediaProbe,
@@ -23,6 +24,7 @@ import type {
   PackageReceipt,
   ProjectIndexRequest,
   ProjectSnapshot,
+  ProjectTimeline,
   RevealReceipt,
   SafeRelPath,
   SearchRequest,
@@ -30,6 +32,7 @@ import type {
   StageAssetRequest,
   SystemPathTarget,
   UpdateStatus,
+  UpdateTimelineRequest,
 } from "../types/generated";
 
 export class ApiError extends Error {
@@ -144,12 +147,22 @@ export const api = {
   stage: (id: string, q: StageAssetRequest) => request<undefined>(`/api/projects/${seg(id)}/assets`, json(q)),
   unstage: (id: string, uid: string) =>
     request<undefined>(`/api/projects/${seg(id)}/assets/${seg(uid)}`, { method: "DELETE" }),
+  createTimeline: (id: string, name: string) =>
+    request<ProjectTimeline>(`/api/projects/${seg(id)}/timelines`, json({ name })),
+  updateTimeline: (id: string, timelineId: string, patch: UpdateTimelineRequest) =>
+    request<ProjectTimeline>(`/api/projects/${seg(id)}/timelines/${seg(timelineId)}`, json(patch, "PATCH")),
+  deleteTimeline: (id: string, timelineId: string) =>
+    request<undefined>(`/api/projects/${seg(id)}/timelines/${seg(timelineId)}`, { method: "DELETE" }),
   markRead: (id: string, cp: string) =>
     request<undefined>(`/api/projects/${seg(id)}/checkpoints/${seg(cp)}/read`, { method: "POST" }),
   feedback: (id: string, cp?: string) =>
     request<FeedbackNote[]>(cp ? `/api/projects/${seg(id)}/feedback?checkpoint_id=${seg(cp)}` : `/api/projects/${seg(id)}/feedback`),
-  resolve: (id: string, cp: string) =>
-    request<FeedbackNote[]>(`/api/projects/${seg(id)}/feedback`, json({ checkpoint_id: cp, mark_resolved: true })),
+  updateFeedbackStatus: (id: string, noteId: string, status: FeedbackStatus) =>
+    request<FeedbackNote>(`/api/projects/${seg(id)}/feedback/${seg(noteId)}`, json({ status }, "PATCH")),
+  setCheckpointFeedbackStatus: (id: string, cp: string, status: FeedbackStatus) =>
+    request<FeedbackNote[]>(`/api/projects/${seg(id)}/checkpoints/${seg(cp)}/feedback-status`, json({ status })),
+  deleteFeedback: (id: string, noteId: string) =>
+    request<undefined>(`/api/projects/${seg(id)}/feedback/${seg(noteId)}`, { method: "DELETE" }),
   addFeedback: (id: string, cp: string, form: FormData) =>
     request<FeedbackNote>(`/api/projects/${seg(id)}/checkpoints/${seg(cp)}/feedback`, { method: "POST", body: form }),
   mediaProbe: (id: string, path: string) =>

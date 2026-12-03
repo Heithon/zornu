@@ -2,7 +2,64 @@ import { ApiError, api, projectFileUrl } from "../api/client";
 import { useFeedback, useProject } from "../api/queries";
 import { exportDualPng, grabVideoFrame, loadImage, type FrameSource } from "../lib/annotate";
 import { useStore, type Draft } from "../store";
-import type { Checkpoint, DeliverableItem, FeedbackAnchor, FeedbackNote, ProjectSnapshot } from "../types/generated";
+import type {
+  Checkpoint,
+  DeliverableItem,
+  FeedbackAnchor,
+  FeedbackNote,
+  ProjectManifest,
+  ProjectSnapshot,
+  ProjectTimeline,
+} from "../types/generated";
+
+export const DEFAULT_TIMELINE_ID = "main";
+export const DEFAULT_TIMELINE_NAME = "默认时间线";
+
+export const cpTimelineId = (cp: Checkpoint): string => cp.timeline_id ?? DEFAULT_TIMELINE_ID;
+
+export function timelinesFor(manifest: ProjectManifest): ProjectTimeline[] {
+  const list = manifest.timelines ?? [];
+  if (list.length === 0) {
+    return [{ id: DEFAULT_TIMELINE_ID, name: DEFAULT_TIMELINE_NAME, archived: false }];
+  }
+  const out = [...list];
+  if (
+    manifest.checkpoints.some((c) => cpTimelineId(c) === DEFAULT_TIMELINE_ID) &&
+    !out.some((t) => t.id === DEFAULT_TIMELINE_ID)
+  ) {
+    out.unshift({ id: DEFAULT_TIMELINE_ID, name: DEFAULT_TIMELINE_NAME, archived: false });
+  }
+  for (const cp of manifest.checkpoints) {
+    const tid = cpTimelineId(cp);
+    if (!out.some((t) => t.id === tid)) {
+      out.push({ id: tid, name: tid, archived: false });
+    }
+  }
+  return out;
+}
+
+export function resolveActiveTimeline(
+  manifest: ProjectManifest,
+  preferredId: string | null | undefined,
+  lastMap: Record<string, string>,
+): ProjectTimeline {
+  const timelines = timelinesFor(manifest);
+  if (preferredId) {
+    const hit = timelines.find((t) => t.id === preferredId);
+    if (hit) return hit;
+  }
+  const remembered = lastMap[manifest.project_id];
+  if (remembered) {
+    const hit = timelines.find((t) => t.id === remembered);
+    if (hit) return hit;
+  }
+  const latestCp = manifest.checkpoints[0];
+  if (latestCp) {
+    const hit = timelines.find((t) => t.id === cpTimelineId(latestCp) && !t.archived);
+    if (hit) return hit;
+  }
+  return timelines.find((t) => !t.archived) ?? timelines[0]!;
+}
 
 export interface AnnView {
   key: string;
@@ -17,6 +74,8 @@ export interface AnnView {
 
 export interface BoardContext {
   project: ProjectSnapshot;
+  timelines: ProjectTimeline[];
+  timeline: ProjectTimeline;
   cps: Checkpoint[];
   cp: Checkpoint | undefined;
   item: DeliverableItem | undefined;
@@ -56,16 +115,20 @@ export function annsFor(project: ProjectSnapshot, cp: Checkpoint, notes: readonl
 
 export function useBoard(): BoardContext | null {
   const projectId = useStore((s) => s.projectId);
+  const timelineId = useStore((s) => s.timelineId);
+  const lastTimelineByProject = useStore((s) => s.lastTimelineByProject);
   const cpId = useStore((s) => s.cpId);
   const itemId = useStore((s) => s.itemId);
   const drafts = useStore((s) => s.drafts);
   const project = useProject(projectId).data;
   const notes = useFeedback(projectId).data ?? [];
   if (!project) return null;
-  const cps = project.manifest.checkpoints;
+  const timelines = timelinesFor(project.manifest);
+  const timeline = resolveActiveTimeline(project.manifest, timelineId, lastTimelineByProject);
+  const cps = project.manifest.checkpoints.filter((c) => cpTimelineId(c) === timeline.id);
   const cp = cps.find((c) => c.id === cpId) ?? cps[0];
   const item = cp ? (cp.items.find((i) => i.id === itemId) ?? cp.items.find((i) => i.kind === "video") ?? cp.items[0]) : undefined;
-  return { project, cps, cp, item, anns: cp ? annsFor(project, cp, notes, drafts) : [], notes };
+  return { project, timelines, timeline, cps, cp, item, anns: cp ? annsFor(project, cp, notes, drafts) : [], notes };
 }
 
 async function frameSource(project: ProjectSnapshot, item: DeliverableItem, draft: Draft): Promise<FrameSource | null> {

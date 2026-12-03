@@ -30,15 +30,19 @@ export function useEventBus() {
     on<ProjectEvent & { type: "checkpoint_pushed" }>("checkpoint_pushed", (e) => {
       project(e.project_id);
       const s = useStore.getState();
-      const viewing = s.view === "project" && s.projectId === e.project_id;
+      const viewingProj = s.view === "project" && s.projectId === e.project_id;
       const code = e.code ?? `「${e.title}」`;
-      if (viewing && s.cpId === null) s.toast(`Agent 已推送阶段成果 ${code}，看板已自动同步`);
-      else if (viewing) s.toast(`Agent 已提交新节点 ${code}（当前正在回看旧节点，未打断当前视图）`);
-      else
-        s.toast(`Agent 推送了新阶段「${e.title}」`, {
-          label: "查看",
-          run: () => useStore.getState().openProject(e.project_id),
+      const tlLabel = e.timeline_name ? `时间线「${e.timeline_name}」` : "默认时间线";
+      const targetTl = e.timeline_id ?? "main";
+      const sameTl = viewingProj && (s.timelineId === null || s.timelineId === targetTl);
+      if (sameTl && s.cpId === null) {
+        s.toast(`Agent 已推送阶段成果 ${code} 至${tlLabel}`);
+      } else {
+        s.toast(`Agent 已推送 ${code} 至${tlLabel}`, {
+          label: "切换查看",
+          run: () => useStore.getState().selectTimeline(e.project_id, targetTl),
         });
+      }
     });
     on<ProjectEvent & { type: "feedback_changed" }>("feedback_changed", (e) => {
       void client.invalidateQueries({ queryKey: qk.feedback(e.project_id) });

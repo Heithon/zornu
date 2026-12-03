@@ -88,6 +88,8 @@ enum Command {
     Push {
         project_dir: String,
         #[arg(long)]
+        timeline: Option<String>,
+        #[arg(long)]
         title: String,
         #[arg(long)]
         summary: String,
@@ -214,12 +216,14 @@ async fn main() -> Result<()> {
         }),
         Command::Push {
             project_dir,
+            timeline,
             title,
             summary,
             items,
             entries,
         } => ToolCall::ProjectPush(ProjectPushRequest {
             project_dir,
+            timeline,
             title,
             summary,
             items: serde_json::from_value(items)?,

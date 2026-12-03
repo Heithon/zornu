@@ -222,6 +222,16 @@ fn multimodal_feedback_anchors_round_trip_and_enforce_invariants() {
         },
         FeedbackAnchor::Spatial2d {
             video_frame: None,
+            shape: Shape2d::Pen {
+                points: vec![[0.2.try_into().unwrap(), 0.3.try_into().unwrap()]],
+                strokes: vec![vec![
+                    [0.5.try_into().unwrap(), 0.6.try_into().unwrap()],
+                    [0.7.try_into().unwrap(), 0.8.try_into().unwrap()],
+                ]],
+            },
+        },
+        FeedbackAnchor::Spatial2d {
+            video_frame: None,
             shape: Shape2d::Eyedropper {
                 x: 0.5.try_into().unwrap(),
                 y: 0.5.try_into().unwrap(),
@@ -259,6 +269,7 @@ fn multimodal_feedback_anchors_round_trip_and_enforce_invariants() {
         json!({"kind": "unknown"}),
         json!({"kind": "spatial2d", "shape": {"tool": "pen", "points": [[0.4, 1.01]]}}),
         json!({"kind": "spatial2d", "shape": {"tool": "pen", "points": []}}),
+        json!({"kind": "spatial2d", "shape": {"tool": "pen", "points": [[0.2, 0.3]], "strokes": [[]]}}),
         json!({"kind": "spatial2d", "shape": {"tool": "eyedropper", "x": 0.2, "y": 0.3, "hex": "07080B", "luminance_pct": 12}}),
         json!({"kind": "spatial2d", "shape": {"tool": "eyedropper", "x": 0.2, "y": 0.3, "hex": "#07080B", "luminance_pct": 101}}),
         json!({"kind": "video_range", "start_sec": 8.0, "end_sec": 3.0, "start_frame": 30, "end_frame": 60}),

@@ -7,15 +7,16 @@ use axum::{
     http::{HeaderMap, StatusCode},
     middleware,
     response::{IntoResponse, Response},
-    routing::{delete, get, post},
+    routing::{delete, get, patch, post},
 };
 use serde_json::Value;
 use zornu_core::db;
 use zornu_types::{
-    AssetMetadataPatch, AssetUid, CheckpointId, CheckpointRequest, DesktopSettingsPatch,
-    FeedbackAnchor, FeedbackQuery, InspectRequest, LaunchEntryRequest, ProjectIndexRequest,
-    RegisterRequest, RevealAssetRequest, RevealSystemPathRequest, SafeRelPath, SearchRequest,
-    SetPrimaryPreviewRequest, StageAssetRequest, TagsRequest, ToolCall,
+    AssetMetadataPatch, AssetUid, CheckpointId, CheckpointRequest, CreateTimelineRequest,
+    DesktopSettingsPatch, FeedbackAnchor, FeedbackQuery, InspectRequest, LaunchEntryRequest,
+    ProjectIndexRequest, RegisterRequest, RevealAssetRequest, RevealSystemPathRequest, SafeRelPath,
+    SearchRequest, SetPrimaryPreviewRequest, StageAssetRequest, TagsRequest, ToolCall,
+    UpdateFeedbackStatusRequest, UpdateTimelineRequest,
 };
 
 use crate::{
@@ -77,11 +78,24 @@ pub(crate) fn router() -> Router<AppState> {
         .route("/api/projects/{id}", get(project))
         .route("/api/projects/{id}/assets", post(stage))
         .route("/api/projects/{id}/assets/{uid}", delete(unstage))
+        .route("/api/projects/{id}/timelines", post(create_timeline))
+        .route(
+            "/api/projects/{id}/timelines/{tl_id}",
+            patch(update_timeline).delete(delete_timeline),
+        )
         .route("/api/projects/{id}/checkpoints", post(push))
         .route("/api/projects/{id}/checkpoints/{cp}/read", post(mark_read))
         .route(
             "/api/projects/{id}/feedback",
             get(notes).post(resolve_notes),
+        )
+        .route(
+            "/api/projects/{id}/feedback/{note_id}",
+            patch(update_feedback_status).delete(delete_feedback),
+        )
+        .route(
+            "/api/projects/{id}/checkpoints/{cp}/feedback-status",
+            post(set_checkpoint_feedback_status),
         )
         .route(
             "/api/projects/{id}/checkpoints/{cp}/feedback",
@@ -295,16 +309,63 @@ async fn unstage(
     Ok(StatusCode::NO_CONTENT)
 }
 
+async fn create_timeline(
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(q): Json<CreateTimelineRequest>,
+) -> HttpResult<impl IntoResponse> {
+    let timeline = state
+        .with_store(move |store| {
+            let project = store.project_by_id(&id)?;
+            store.create_timeline(FsPath::new(&project.workspace_dir), &q.name)
+        })
+        .await?;
+    Ok((StatusCode::CREATED, Json(timeline)))
+}
+
+async fn update_timeline(
+    State(state): State<AppState>,
+    Path((id, tl_id)): Path<(String, String)>,
+    Json(q): Json<UpdateTimelineRequest>,
+) -> HttpResult<impl IntoResponse> {
+    let timeline = state
+        .with_store(move |store| {
+            let project = store.project_by_id(&id)?;
+            store.update_timeline(
+                FsPath::new(&project.workspace_dir),
+                &tl_id,
+                q.name.as_deref(),
+                q.archived,
+            )
+        })
+        .await?;
+    Ok(Json(timeline))
+}
+
+async fn delete_timeline(
+    State(state): State<AppState>,
+    Path((id, tl_id)): Path<(String, String)>,
+) -> HttpResult<StatusCode> {
+    state
+        .with_store(move |store| {
+            let project = store.project_by_id(&id)?;
+            store.delete_timeline(FsPath::new(&project.workspace_dir), &tl_id)
+        })
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
 async fn push(
     State(state): State<AppState>,
     Path(id): Path<String>,
     Json(q): Json<CheckpointRequest>,
 ) -> HttpResult<impl IntoResponse> {
-    let checkpoint = state
+    let (checkpoint, _) = state
         .with_store(move |store| {
             let project = store.project_by_id(&id)?;
-            store.push_checkpoint(
+            store.push_checkpoint_in(
                 FsPath::new(&project.workspace_dir),
+                q.timeline.as_deref(),
                 &q.title,
                 &q.summary,
                 q.items,
@@ -350,6 +411,40 @@ async fn resolve_notes(
             .with_store(move |s| s.pull_feedback(&id, q.checkpoint_id.as_ref(), q.mark_resolved))
             .await?,
     ))
+}
+
+async fn update_feedback_status(
+    State(state): State<AppState>,
+    Path((id, note_id)): Path<(String, String)>,
+    Json(q): Json<UpdateFeedbackStatusRequest>,
+) -> HttpResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .with_store(move |s| s.update_feedback_status(&id, &note_id, q.status))
+            .await?,
+    ))
+}
+
+async fn set_checkpoint_feedback_status(
+    State(state): State<AppState>,
+    Path((id, cp)): Path<(String, CheckpointId)>,
+    Json(q): Json<UpdateFeedbackStatusRequest>,
+) -> HttpResult<impl IntoResponse> {
+    Ok(Json(
+        state
+            .with_store(move |s| s.set_checkpoint_feedback_status(&id, &cp, q.status))
+            .await?,
+    ))
+}
+
+async fn delete_feedback(
+    State(state): State<AppState>,
+    Path((id, note_id)): Path<(String, String)>,
+) -> HttpResult<StatusCode> {
+    state
+        .with_store(move |s| s.delete_feedback(&id, &note_id))
+        .await?;
+    Ok(StatusCode::NO_CONTENT)
 }
 
 #[derive(Default)]

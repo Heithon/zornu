@@ -1,12 +1,34 @@
 import { useState } from "react";
 import { useQueryClient } from "@tanstack/react-query";
-import { Clapperboard, Film, Gamepad2, KeyRound, LayoutGrid, Moon, Plus, RefreshCw, Settings, Shapes, Sun } from "lucide-react";
+import {
+  Archive,
+  ArchiveRestore,
+  Check,
+  ChevronDown,
+  ChevronRight,
+  Clapperboard,
+  Film,
+  Gamepad2,
+  GitBranch,
+  KeyRound,
+  LayoutGrid,
+  Moon,
+  Pencil,
+  Plus,
+  RefreshCw,
+  Settings,
+  Shapes,
+  Sun,
+  Trash2,
+  X,
+} from "lucide-react";
 import { api } from "../../api/client";
-import { qk, useHealth, useProjects, useProviders, useStats, useUpdate } from "../../api/queries";
-import { errorText } from "../../lib/format";
+import { qk, useHealth, useProjects, useProviders, useRefreshProject, useStats, useUpdate } from "../../api/queries";
+import { cpCode, errorText } from "../../lib/format";
 import { ROLE_META, ROLES } from "../../lib/meta";
 import { useStore } from "../../store";
-import type { ProjectType } from "../../types/generated";
+import type { ProjectSnapshot, ProjectTimeline, ProjectType } from "../../types/generated";
+import { cpTimelineId, resolveActiveTimeline, timelinesFor } from "../board";
 import { BrandLockup, Mascot } from "../brand";
 
 export const PROJECT_ICON: Record<ProjectType, typeof Film> = { video: Film, game: Gamepad2, hybrid: Clapperboard };
@@ -16,18 +38,33 @@ const ALL_STATS = {};
 export function Sidebar() {
   const view = useStore((s) => s.view);
   const projectId = useStore((s) => s.projectId);
+  const timelineId = useStore((s) => s.timelineId);
+  const lastTimelineByProject = useStore((s) => s.lastTimelineByProject);
+  const expandedProjects = useStore((s) => s.expandedProjects);
   const theme = useStore((s) => s.theme);
   const filters = useStore((s) => s.filters);
   const matchMode = useStore((s) => s.matchMode);
-  const { openAssets, openProject, setRole, toggleTheme, openModal, toast } = useStore.getState();
+  const { openAssets, openProject, selectTimeline, toggleProjectExpand, setRole, toggleTheme, openModal, toast } =
+    useStore.getState();
   const stats = useStats(ALL_STATS).data;
   const projects = useProjects().data ?? [];
+  const refreshProject = useRefreshProject();
   const health = useHealth();
   const update = useUpdate().data;
   const providers = useProviders().data ?? [];
   const client = useQueryClient();
+
   const [checkingUpdate, setCheckingUpdate] = useState(false);
   const [applyingUpdate, setApplyingUpdate] = useState(false);
+
+  /* 二级时间线目录交互状态：新建、重命名、归档展开、删除二次确认 */
+  const [creatingFor, setCreatingFor] = useState<string | null>(null);
+  const [newTlName, setNewTlName] = useState("");
+  const [renamingKey, setRenamingKey] = useState<string | null>(null);
+  const [renameDraft, setRenameDraft] = useState("");
+  const [deletingKey, setDeletingKey] = useState<string | null>(null);
+  const [showArchived, setShowArchived] = useState<Record<string, boolean>>({});
+  const [busyTl, setBusyTl] = useState(false);
 
   const roleCond = filters.find((f) => f.dim === "role");
   const singleRole =
@@ -72,6 +109,229 @@ export function Sidebar() {
     }
   }
 
+  function startCreateTimeline(pid: string) {
+    if (!(expandedProjects[pid] ?? projectId === pid)) {
+      toggleProjectExpand(pid);
+    }
+    setCreatingFor(pid);
+    setNewTlName("");
+    setRenamingKey(null);
+    setDeletingKey(null);
+  }
+
+  async function submitCreateTimeline(pid: string) {
+    const name = newTlName.trim();
+    if (!name) {
+      toast("请输入时间线名称");
+      return;
+    }
+    if (busyTl) return;
+    setBusyTl(true);
+    try {
+      const created = await api.createTimeline(pid, name);
+      setCreatingFor(null);
+      setNewTlName("");
+      refreshProject(pid);
+      selectTimeline(pid, created.id);
+      toast(`已新建时间线「${created.name}」`);
+    } catch (error) {
+      toast(`新建时间线失败：${errorText(error)}`);
+    } finally {
+      setBusyTl(false);
+    }
+  }
+
+  async function submitRenameTimeline(pid: string, tl: ProjectTimeline) {
+    const next = renameDraft.trim();
+    if (!next) {
+      toast("时间线名称不能为空");
+      return;
+    }
+    if (next === tl.name) {
+      setRenamingKey(null);
+      return;
+    }
+    if (busyTl) return;
+    setBusyTl(true);
+    try {
+      await api.updateTimeline(pid, tl.id, { name: next });
+      setRenamingKey(null);
+      refreshProject(pid);
+      toast(`已重命名为「${next}」`);
+    } catch (error) {
+      toast(`重命名失败：${errorText(error)}`);
+    } finally {
+      setBusyTl(false);
+    }
+  }
+
+  async function toggleArchiveTimeline(pid: string, tl: ProjectTimeline) {
+    if (busyTl) return;
+    setBusyTl(true);
+    const nextArchived = !tl.archived;
+    try {
+      await api.updateTimeline(pid, tl.id, { archived: nextArchived });
+      refreshProject(pid);
+      toast(nextArchived ? `已归档时间线「${tl.name}」` : `已恢复时间线「${tl.name}」`);
+    } catch (error) {
+      toast(`操作失败：${errorText(error)}`);
+    } finally {
+      setBusyTl(false);
+    }
+  }
+
+  async function confirmDeleteTimeline(p: ProjectSnapshot, tl: ProjectTimeline, allTimelines: ProjectTimeline[]) {
+    if (busyTl) return;
+    const pid = p.manifest.project_id;
+    setBusyTl(true);
+    try {
+      await api.deleteTimeline(pid, tl.id);
+      setDeletingKey(null);
+      const remaining = allTimelines.filter((item) => item.id !== tl.id);
+      if (projectId === pid && useStore.getState().timelineId === tl.id) {
+        const fallback = remaining.find((item) => !item.archived) ?? remaining[0];
+        if (fallback) selectTimeline(pid, fallback.id);
+        else openProject(pid, null, undefined, null);
+      }
+      refreshProject(pid);
+      toast(`已删除时间线「${tl.name}」`);
+    } catch (error) {
+      toast(`删除时间线失败：${errorText(error)}`);
+    } finally {
+      setBusyTl(false);
+    }
+  }
+
+  function renderTimelineItem(
+    p: ProjectSnapshot,
+    tl: ProjectTimeline,
+    allTimelines: ProjectTimeline[],
+    activeTlId: string | null,
+  ) {
+    const pid = p.manifest.project_id;
+    const itemKey = `${pid}/${tl.id}`;
+    const tlCps = p.manifest.checkpoints.filter((c) => cpTimelineId(c) === tl.id);
+    const latest = tlCps[0];
+    const badge = latest ? cpCode(latest, tlCps) : "0";
+    const hasUnread = p.unread_checkpoint_id != null && tlCps.some((c) => c.id === p.unread_checkpoint_id);
+    const isSelected = view === "project" && projectId === pid && activeTlId === tl.id;
+
+    if (renamingKey === itemKey) {
+      return (
+        <div key={tl.id} className="tl-inline-row" onClick={(e) => e.stopPropagation()}>
+          <input
+            autoFocus
+            type="text"
+            className="tl-inline-input"
+            value={renameDraft}
+            disabled={busyTl}
+            onChange={(e) => setRenameDraft(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter") {
+                e.preventDefault();
+                void submitRenameTimeline(pid, tl);
+              } else if (e.key === "Escape") {
+                e.stopPropagation();
+                setRenamingKey(null);
+              }
+            }}
+          />
+          <button
+            type="button"
+            className="tl-act-btn ok"
+            disabled={busyTl}
+            title="保存 (Enter)"
+            onClick={() => void submitRenameTimeline(pid, tl)}
+          >
+            <Check className="lu-xs" />
+          </button>
+          <button
+            type="button"
+            className="tl-act-btn"
+            disabled={busyTl}
+            title="取消 (Esc)"
+            onClick={() => setRenamingKey(null)}
+          >
+            <X className="lu-xs" />
+          </button>
+        </div>
+      );
+    }
+
+    if (deletingKey === itemKey) {
+      return (
+        <div key={tl.id} className="tl-confirm-row" onClick={(e) => e.stopPropagation()}>
+          <span className="tl-confirm-text" title={`确定删除「${tl.name}」及其 ${tlCps.length} 个阶段节点与批注？`}>
+            删「{tl.name}」({tlCps.length})？
+          </span>
+          <span style={{ display: "inline-flex", gap: 3, flexShrink: 0 }}>
+            <button
+              type="button"
+              className="tl-confirm-btn danger"
+              disabled={busyTl}
+              onClick={() => void confirmDeleteTimeline(p, tl, allTimelines)}
+            >
+              删除
+            </button>
+            <button type="button" className="tl-confirm-btn" disabled={busyTl} onClick={() => setDeletingKey(null)}>
+              取消
+            </button>
+          </span>
+        </div>
+      );
+    }
+
+    return (
+      <div
+        key={tl.id}
+        className={`tl-nav-item ${isSelected ? "active" : ""} ${tl.archived ? "archived" : ""}`}
+        onClick={() => selectTimeline(pid, tl.id)}
+        title={`${tl.name}（${tlCps.length} 个阶段节点${tl.archived ? " · 已归档" : ""}）`}
+      >
+        <GitBranch className="lu-xs tl-branch-icon" />
+        <span className="tl-nav-name">{tl.name}</span>
+        {hasUnread ? (
+          <span className="dot pulse tl-meta-slot" style={{ background: "var(--brand)" }} />
+        ) : (
+          <span className="tl-count mono tl-meta-slot">{badge}</span>
+        )}
+        <span className="tl-actions" onClick={(e) => e.stopPropagation()}>
+          <button
+            type="button"
+            className="tl-act-btn"
+            title="重命名时间线"
+            onClick={() => {
+              setRenameDraft(tl.name);
+              setRenamingKey(itemKey);
+              setDeletingKey(null);
+            }}
+          >
+            <Pencil className="lu-xs" />
+          </button>
+          <button
+            type="button"
+            className="tl-act-btn"
+            title={tl.archived ? "取消归档，恢复到活跃列表" : "归档折叠（已完成任务）"}
+            onClick={() => void toggleArchiveTimeline(pid, tl)}
+          >
+            {tl.archived ? <ArchiveRestore className="lu-xs" /> : <Archive className="lu-xs" />}
+          </button>
+          <button
+            type="button"
+            className="tl-act-btn danger"
+            title="删除时间线"
+            onClick={() => {
+              setDeletingKey(itemKey);
+              setRenamingKey(null);
+            }}
+          >
+            <Trash2 className="lu-xs" />
+          </button>
+        </span>
+      </div>
+    );
+  }
+
   return (
     <aside className="sidebar">
       <div className="brand-row">
@@ -105,30 +365,151 @@ export function Sidebar() {
         </div>
         <div className="nav-list">
           {projects.map((p) => {
+            const pid = p.manifest.project_id;
             const Icon = PROJECT_ICON[p.manifest.project_type];
-            const active = view === "project" && projectId === p.manifest.project_id;
-            const latest = p.manifest.checkpoints[0];
-            const code = latest ? (latest.code ?? `#${String(p.manifest.checkpoints.length).padStart(2, "0")}`) : "—";
+            const activeProj = view === "project" && projectId === pid;
+            const expanded = expandedProjects[pid] ?? activeProj;
+            const allTimelines = timelinesFor(p.manifest);
+            const resolvedActiveTl = activeProj
+              ? resolveActiveTimeline(p.manifest, timelineId, lastTimelineByProject)
+              : null;
+            const activeTimelines = allTimelines.filter((t) => !t.archived);
+            const archivedTimelines = allTimelines.filter((t) => t.archived);
+            const archivedOpen = showArchived[pid] ?? Boolean(resolvedActiveTl?.archived);
+
             return (
-              <button
-                key={p.manifest.project_id}
-                type="button"
-                className={`nav-item ${active ? "active" : ""}`}
-                onClick={() => openProject(p.manifest.project_id)}
-                title={`${p.manifest.name} (${p.workspace_dir})`}
-              >
-                <Icon className="lu" />
-                <span className="hide-narrow" style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                  {p.manifest.name}
-                </span>
-                {p.unread_checkpoint_id ? (
-                  <span className="dot pulse" style={{ background: "var(--brand)" }} />
-                ) : p.dir_status === "missing" ? (
-                  <span className="dot warn" title="项目目录离线" />
-                ) : (
-                  <span className="nav-count mono hide-narrow">{code}</span>
+              <div key={pid} className="proj-nav-group">
+                <div
+                  role="button"
+                  tabIndex={0}
+                  className={`nav-item proj-nav-item ${activeProj ? "active" : ""}`}
+                  onClick={() => {
+                    if (activeProj) {
+                      toggleProjectExpand(pid);
+                    } else {
+                      openProject(pid);
+                    }
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      if (activeProj) toggleProjectExpand(pid);
+                      else openProject(pid);
+                    }
+                  }}
+                  title={`${p.manifest.name} (${p.workspace_dir}) · 点击展开/收起时间线`}
+                >
+                  <span
+                    className="proj-chevron hide-narrow"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      toggleProjectExpand(pid);
+                    }}
+                  >
+                    {expanded ? <ChevronDown className="lu-xs" /> : <ChevronRight className="lu-xs" />}
+                  </span>
+                  <Icon className="lu" />
+                  <span className="hide-narrow" style={{ flex: 1, minWidth: 0, overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                    {p.manifest.name}
+                  </span>
+                  {p.unread_checkpoint_id ? (
+                    <span className="dot pulse proj-status-slot" style={{ background: "var(--brand)" }} />
+                  ) : p.dir_status === "missing" ? (
+                    <span className="dot warn proj-status-slot" title="项目目录离线" />
+                  ) : (
+                    <span className="nav-count mono hide-narrow proj-status-slot">{activeTimelines.length}</span>
+                  )}
+                  <button
+                    type="button"
+                    className="proj-add-tl-btn hide-narrow"
+                    title="在此项目下新建任务时间线"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      startCreateTimeline(pid);
+                    }}
+                  >
+                    <Plus className="lu-xs" />
+                  </button>
+                </div>
+
+                {expanded && (
+                  <div className="proj-tl-tree hide-narrow">
+                    {creatingFor === pid && (
+                      <div className="tl-inline-row" onClick={(e) => e.stopPropagation()}>
+                        <input
+                          autoFocus
+                          type="text"
+                          className="tl-inline-input"
+                          placeholder="新时间线名称（回车创建）…"
+                          value={newTlName}
+                          disabled={busyTl}
+                          onChange={(e) => setNewTlName(e.target.value)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              void submitCreateTimeline(pid);
+                            } else if (e.key === "Escape") {
+                              e.stopPropagation();
+                              setCreatingFor(null);
+                            }
+                          }}
+                        />
+                        <button
+                          type="button"
+                          className="tl-act-btn ok"
+                          disabled={busyTl}
+                          title="创建 (Enter)"
+                          onClick={() => void submitCreateTimeline(pid)}
+                        >
+                          <Check className="lu-xs" />
+                        </button>
+                        <button
+                          type="button"
+                          className="tl-act-btn"
+                          disabled={busyTl}
+                          title="取消 (Esc)"
+                          onClick={() => setCreatingFor(null)}
+                        >
+                          <X className="lu-xs" />
+                        </button>
+                      </div>
+                    )}
+
+                    {activeTimelines.map((tl) =>
+                      renderTimelineItem(p, tl, allTimelines, resolvedActiveTl?.id ?? null),
+                    )}
+
+                    {activeTimelines.length === 0 && creatingFor !== pid && (
+                      <button
+                        type="button"
+                        className="tl-empty-add"
+                        onClick={() => startCreateTimeline(pid)}
+                      >
+                        <Plus className="lu-xs" />
+                        <span>新建第一条时间线</span>
+                      </button>
+                    )}
+
+                    {archivedTimelines.length > 0 && (
+                      <div className="tl-archived-group">
+                        <button
+                          type="button"
+                          className="tl-archived-toggle"
+                          onClick={() => setShowArchived((prev) => ({ ...prev, [pid]: !archivedOpen }))}
+                        >
+                          {archivedOpen ? <ChevronDown className="lu-xs" /> : <ChevronRight className="lu-xs" />}
+                          <Archive className="lu-xs" />
+                          <span>已归档 ({archivedTimelines.length})</span>
+                        </button>
+                        {archivedOpen &&
+                          archivedTimelines.map((tl) =>
+                            renderTimelineItem(p, tl, allTimelines, resolvedActiveTl?.id ?? null),
+                          )}
+                      </div>
+                    )}
+                  </div>
                 )}
-              </button>
+              </div>
             );
           })}
           {!projects.length && (

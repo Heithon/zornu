@@ -145,13 +145,14 @@ function FeedbackBody() {
   if (!board?.cp) {
     return <DialogTop icon={Send} title="阶段修改说明" />;
   }
-  const { project, cps, cp, anns } = board;
+  const { project, timeline, cps, cp, anns } = board;
   const code = cpCode(cp, cps);
   const open = anns.filter((a) => a.status === "open");
+  const resolvedCount = anns.filter((a) => a.status === "resolved").length;
   const drafts = anns.filter((a) => a.draft);
   const lines = open.length
     ? [
-        `请根据以下针对项目 ${project.workspace_dir}（阶段 ${code}：${cp.title}）的批注修改对应内容。完成后调用 zornu_project_push 提交新阶段成果，再以 zornu_project_pull_feedback（checkpoint_id=${cp.id}，mark_resolved=true）归档：`,
+        `请根据以下针对项目 ${project.workspace_dir}（时间线「${timeline.name}」，阶段 ${code}：${cp.title}）的批注修改对应内容。完成后调用 zornu_project_push（timeline="${timeline.name}"）提交新阶段成果并告知推送的时间线，再以 zornu_project_pull_feedback（checkpoint_id=${cp.id}，mark_resolved=true）归档：`,
         "",
         ...open.flatMap((a) => {
           const item = cp.items.find((i) => i.id === a.itemId);
@@ -174,12 +175,12 @@ function FeedbackBody() {
   const text = lines.join("\n");
 
   const activeCp = cp;
-  async function resolve() {
+  async function setAll(nextStatus: "open" | "resolved") {
     try {
-      await api.resolve(project.manifest.project_id, activeCp.id);
+      await api.setCheckpointFeedbackStatus(project.manifest.project_id, activeCp.id, nextStatus);
       refresh(project.manifest.project_id);
-      closeModal();
-      toast(`已将 ${code} 的批注标记为已解决`);
+      if (nextStatus === "resolved") closeModal();
+      toast(nextStatus === "resolved" ? `已将 ${code} 的批注标为已解决` : `已将 ${code} 的批注重新标为待处理`);
     } catch (error) {
       toast(`操作失败：${errorText(error)}`);
     }
@@ -197,15 +198,19 @@ function FeedbackBody() {
       </div>
       <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8 }}>
         <span className="mono" style={{ fontSize: 11, color: "var(--ink-3)" }}>
-          共 {open.length} 条待处理批注
+          共 {open.length} 条待处理批注{resolvedCount > 0 ? `（另有 ${resolvedCount} 条已解决）` : ""}
         </span>
         <div style={{ display: "flex", gap: 8 }}>
-          {open.length > 0 && (
-            <button type="button" className="btn btn-soft btn-sm" onClick={() => void resolve()}>
+          {open.length > 0 ? (
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => void setAll("resolved")}>
               <Check className="lu lu-sm" />
-              <span>标记已解决</span>
+              <span>标为已解决</span>
             </button>
-          )}
+          ) : resolvedCount > 0 ? (
+            <button type="button" className="btn btn-soft btn-sm" onClick={() => void setAll("open")}>
+              <span>标为待处理</span>
+            </button>
+          ) : null}
           <button type="button" className="btn btn-primary btn-sm" onClick={() => void copyText(text, "已复制修改说明至剪贴板")}>
             <Copy className="lu lu-sm" />
             <span>复制内容</span>

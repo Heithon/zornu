@@ -66,6 +66,12 @@ pub enum ProjectEvent {
     CheckpointPushed {
         project_id: String,
         checkpoint_id: CheckpointId,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        timeline_id: Option<String>,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        #[ts(optional = nullable)]
+        timeline_name: Option<String>,
         #[ts(optional = nullable)]
         code: Option<String>,
         title: String,

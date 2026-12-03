@@ -77,6 +77,28 @@ mod stroke_points {
     }
 }
 
+mod extra_strokes {
+    use super::*;
+
+    pub(super) fn serialize<S: Serializer>(
+        strokes: &[Vec<[NormalizedCoord; 2]>],
+        serializer: S,
+    ) -> Result<S::Ok, S::Error> {
+        strokes.serialize(serializer)
+    }
+
+    pub(super) fn deserialize<'de, D: Deserializer<'de>>(
+        d: D,
+    ) -> Result<Vec<Vec<[NormalizedCoord; 2]>>, D::Error> {
+        let strokes = Vec::<Vec<[NormalizedCoord; 2]>>::deserialize(d)?;
+        if strokes.iter().any(Vec::is_empty) {
+            Err(de::Error::custom("自由画笔的每一笔至少需要包含 1 个坐标点"))
+        } else {
+            Ok(strokes)
+        }
+    }
+}
+
 #[derive(Debug, PartialEq, Serialize, Deserialize, JsonSchema, TS)]
 pub struct VideoFrameRef {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -112,6 +134,11 @@ pub enum Shape2d {
         #[schemars(with = "Vec<[NormalizedCoord; 2]>", length(min = 1))]
         #[ts(as = "Vec<[NormalizedCoord; 2]>")]
         points: Vec<[NormalizedCoord; 2]>,
+        /// 提交前在同一帧或图片上追加的后续多笔独立轨迹（兼容单笔老数据时省略）。
+        #[serde(default, skip_serializing_if = "Vec::is_empty", with = "extra_strokes")]
+        #[schemars(with = "Vec<Vec<[NormalizedCoord; 2]>>")]
+        #[ts(as = "Option<Vec<Vec<[NormalizedCoord; 2]>>>", optional)]
+        strokes: Vec<Vec<[NormalizedCoord; 2]>>,
     },
     Eyedropper {
         x: NormalizedCoord,

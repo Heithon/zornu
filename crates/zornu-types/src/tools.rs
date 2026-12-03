@@ -123,6 +123,9 @@ pub struct ProjectIndexRequest {
 #[serde(deny_unknown_fields)]
 pub struct ProjectPushRequest {
     pub project_dir: String,
+    /// 目标时间线 ID 或任务时间线名称；匹配已有时间线或自动按该名称新建任务时间线，省略时归入默认活跃时间线。
+    #[ts(optional = nullable)]
+    pub timeline: Option<String>,
     pub title: String,
     pub summary: String,
     pub items: Vec<DeliverableItem>,
